@@ -17,6 +17,7 @@ import { problemsPanel, problemsStore } from './problems'
 import { EditorView } from './EditorView'
 import { monacoProbe } from './probe'
 import { workspace } from './monaco/workspace'
+import { watchDiskChanges } from './watch'
 
 function TabsStatus() {
   const snap = React.useSyncExternalStore(workspace.subscribe, workspace.getSnapshot)
@@ -103,6 +104,9 @@ export function registerEditorFeature(): () => void {
   const onResumed = () => workspace.resume()
   window.addEventListener('dsv:resumed', onResumed)
   disposers.push(() => window.removeEventListener('dsv:resumed', onResumed))
+
+  // 磁盘上的外部改动：焦点 / 可见性 / 速览恢复 + 低频轮询
+  disposers.push(watchDiskChanges())
 
   disposers.push(registry.subscribeTheme(() => workspace.syncTheme()))
 

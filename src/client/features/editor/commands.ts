@@ -14,7 +14,7 @@ export function registerEditorCommands(): () => void {
       keybinding: 'Ctrl+S',
       run: () => {
         const active = workspace.getSnapshot().active
-        if (active) return workspace.save(active)
+        if (active) void workspace.save(active)
       }
     }),
     registerCommand({
@@ -39,6 +39,15 @@ export function registerEditorCommands(): () => void {
       title: '关闭全部标签',
       category: '文件',
       run: () => workspace.closeAll()
+    }),
+    registerCommand({
+      id: 'file.reloadFromDisk',
+      title: '从磁盘重新加载当前文件（丢弃修改）',
+      category: '文件',
+      run: () => {
+        const active = workspace.getSnapshot().active
+        if (active) return workspace.reloadFromDisk(active)
+      }
     }),
     registerCommand({
       id: 'workbench.clearDrafts',

@@ -151,3 +151,47 @@ node install.mjs --profile "$env:USERPROFILE\.dsh\profiles\desktop"
 
 - 升级/卸载仍用同一个 `install.mjs`（`--remove` 卸载，保留 `localStorage` 用户数据）
 - GitHub Release 附件没有 npm 的版本解析，**升级要手动重下一次**；所以一旦 npm 可用，应尽快切回 npm 主渠道
+
+## CI 发布：Trusted Publishing（推荐，无 token）
+
+`.github/workflows/publish.yml` 用 **npm Trusted Publishing（OIDC）**，不需要 `NPM_TOKEN`、
+也不需要交互式 2FA；凭据是 GitHub 现场签发的短期 OIDC 令牌，发布带 provenance。
+
+### 一次性设置（npm 侧）
+
+包页面 → **Settings → Trusted Publisher → GitHub Actions**：
+
+| 字段 | 值 |
+| --- | --- |
+| Organization or user | `chenkai2` |
+| Repository | `dsh-vscode-ide` |
+| Workflow filename | `publish.yml` |
+| Environment | `npm-publish` |
+
+> 包名是 `@chenkai114/dsh-vscode-ide`（自己维护的 scope）。上游的 `dsh-vscode-ide` 归
+> `dshcodespace`，本仓库不发布那个名字——两者是两个独立的包。
+
+### 发布流程
+
+1. 发版前那一刻抬一次版本号（补丁 +1），补 `CHANGELOG.md` 段落，提交
+2. 打 tag 并推：`git tag v1.1.15 && git push origin v1.1.15`
+3. 在 GitHub 发 Release（tag 选上面的），Actions 自动跑 `publish`
+
+也可以走 **Actions → publish → Run workflow**（选分支 + 勾 `dry_run` 先干跑一次）。
+
+### 护栏
+
+- `npm run release:check`：读 registry 的 `latest`，只允许「补丁 +1 / 次版本 +1 / 大版本 +1」，
+  同号或跳号直接失败（防止提前改号留下空号）
+- `prepublishOnly`：本地 `npm publish` 会被拒绝；只有 CI、`--dry-run`、或
+  `ALLOW_FIRST_PUBLISH=1`（首次上架、npm 上还没有这个包时）才放行
+
+### 首次上架例外
+
+包在 npm 上还不存在时没有 Trusted Publisher 设置页，必须先本地发一次：
+
+```bash
+ALLOW_FIRST_PUBLISH=1 npm publish --access public
+```
+
+发完立刻去配 Trusted Publisher，之后只走 Release / Actions。

@@ -8,6 +8,13 @@ import * as React from 'react'
 import { h } from '../../h'
 import { workspace, type WorkspaceTab } from './monaco/workspace'
 
+/** 标签与磁盘不一致的原因，一句话说清（删除 / 换成目录 / 只是改了内容） */
+function externalChangeText(change: { deleted?: boolean; dir?: boolean }): string {
+  if (change.dir) return '这个位置已被换成目录'
+  if (change.deleted) return '文件已从磁盘删除，保存会重新创建它'
+  return '磁盘上的内容在打开期间变了'
+}
+
 function sizeText(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
@@ -37,6 +44,7 @@ export function TabBar({ tabs, active }: { tabs: WorkspaceTab[]; active: string 
   }
 
   const current = tabs.find((tab) => tab.key === active)
+  const menuTab = menu ? tabs.find((tab) => tab.key === menu.key) : undefined
 
   const openMenu = (event: React.MouseEvent, key: string) => {
     event.preventDefault()
@@ -59,8 +67,11 @@ export function TabBar({ tabs, active }: { tabs: WorkspaceTab[]; active: string 
             draggable: true,
             'data-active': tab.key === active ? 'true' : 'false',
             'data-preview': tab.preview ? 'true' : 'false',
+            'data-conflict': tab.externalChange ? 'true' : 'false',
             'data-drop': dropIndex === index ? 'true' : 'false',
-            title: tab.path,
+            title: tab.externalChange
+              ? `${tab.path}\n${externalChangeText(tab.externalChange)}`
+              : tab.path,
             onClick: () => workspace.activate(tab.key),
             onDoubleClick: () => workspace.pin(tab.key),
             onContextMenu: (event: React.MouseEvent) => openMenu(event, tab.key),
@@ -119,6 +130,25 @@ export function TabBar({ tabs, active }: { tabs: WorkspaceTab[]; active: string 
           'div',
           { className: 'dsv-tab-meta' },
           current.dirty ? h('span', { className: 'dsv-tab-dirty' }, '未保存') : null,
+          current.externalChange
+            ? h(
+                'span',
+                { className: 'dsv-tab-conflict', title: externalChangeText(current.externalChange) },
+                current.externalChange.deleted || current.externalChange.dir ? '磁盘上已不存在' : '磁盘已变更',
+                // 文件已经不在（删除 / 换成目录）时重载必然失败：不给一个点下去只会报错的动作
+                current.externalChange.deleted || current.externalChange.dir
+                  ? null
+                  : h(
+                      'button',
+                      {
+                        className: 'dsv-tab-reload',
+                        title: '放弃编辑器里的修改，按磁盘内容重开',
+                        onClick: () => void workspace.reloadFromDisk(current.key)
+                      },
+                      '重新加载'
+                    )
+              )
+            : null,
           h('span', null, sizeText(current.size))
         )
       : null,
@@ -154,7 +184,17 @@ export function TabBar({ tabs, active }: { tabs: WorkspaceTab[]; active: string 
             'button',
             { className: 'dsv-tab-menu-item', onClick: () => { workspace.pin(menu.key); setMenu(null) } },
             '固定（取消预览）'
-          )
+          ),
+          menuTab?.kind === 'file' && !menuTab.externalChange?.deleted && !menuTab.externalChange?.dir
+            ? h(
+                'button',
+                {
+                  className: 'dsv-tab-menu-item',
+                  onClick: () => { void workspace.reloadFromDisk(menu.key); setMenu(null) }
+                },
+                '从磁盘重新加载'
+              )
+            : null
         )
       : null
   )

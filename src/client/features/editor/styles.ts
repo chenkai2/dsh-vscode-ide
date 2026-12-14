@@ -171,6 +171,29 @@ export const CSS = `
 
 .dsv-editor-toast[data-kind="error"] { color: #e06c75; border-color: #e06c7566; }
 
+.dsv-editor-toast[data-kind="info"] { color: var(--dsv-fg); }
+
+/* 错误/加载态与临时提示同时出现时：提示退到第二行，不抢错误的配色 */
+.dsv-editor-toast-notice { margin-top: 4px; color: var(--dsv-fg); }
+.dsv-editor-toast-notice:first-child { margin-top: 0; }
+
+/* 标签与磁盘版本不一致：点还在，但内容已经过时 */
+.dsv-tab[data-conflict="true"] .dsv-tab-dot { background: #d7ba7d; }
+
+.dsv-tab-conflict { display: inline-flex; align-items: center; gap: 4px; color: #d7ba7d; }
+
+.dsv-tab-reload {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 11px;
+  color: var(--dsv-accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.dsv-tab-reload:hover { color: var(--dsv-fg); }
+
 /* 标签右键菜单 / 拖拽指示 / 预览态 */
 .dsv-tab[data-preview="true"] .dsv-tab-name { font-style: italic; }
 

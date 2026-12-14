@@ -19,7 +19,9 @@ import {
   EDITOR_TAB_MIN,
   prefs,
   TERMINAL_FONT_MAX,
-  TERMINAL_FONT_MIN
+  TERMINAL_FONT_MIN,
+  type EntryPlacement,
+  type EntryStyle
 } from '../kernel/prefs'
 import { runProbe } from '../kernel/probe'
 import { themeStore } from '../kernel/themes'
@@ -125,6 +127,61 @@ export function SettingsSection() {
   return h(
     'section',
     { className: 'dsv-settings', 'data-dsv-settings': 'true' },
+
+    /* ── 入口 ─────────────────────────────────────────── */
+    h(
+      'div',
+      { className: 'dsv-settings-group' },
+      h('div', { className: 'dsv-settings-group-title' }, '入口'),
+      h(
+        'div',
+        { className: 'dsv-settings-item' },
+        h('div', { className: 'dsv-settings-label' }, '入口位置'),
+        h(
+          'div',
+          { className: 'dsv-settings-row' },
+          h(
+            'select',
+            {
+              className: 'dsv-settings-select',
+              value: snapshot.entryPlacement,
+              onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
+                prefs.set({ entryPlacement: event.target.value as EntryPlacement })
+            },
+            h('option', { value: 'both' }, '左侧栏 + 会话顶部'),
+            h('option', { value: 'sidebar' }, '仅左侧栏'),
+            h('option', { value: 'header' }, '仅会话顶部'),
+            h('option', { value: 'none' }, '不显示')
+          )
+        ),
+        h(
+          'div',
+          { className: 'dsv-settings-hint' },
+          '控制 Code Space 的入口出现在哪里；选「不显示」时仍可用 Ctrl+Alt+I 或命令面板打开'
+        )
+      ),
+      h(
+        'div',
+        { className: 'dsv-settings-item' },
+        h('div', { className: 'dsv-settings-label' }, '入口样式'),
+        h(
+          'div',
+          { className: 'dsv-settings-row' },
+          h(
+            'select',
+            {
+              className: 'dsv-settings-select',
+              value: snapshot.entryStyle,
+              onChange: (event: React.ChangeEvent<HTMLSelectElement>) =>
+                prefs.set({ entryStyle: event.target.value as EntryStyle })
+            },
+            h('option', { value: 'native' }, '与导航行一致（图标 + 文字）'),
+            h('option', { value: 'button' }, '高亮按钮（1.1.11 及以前）')
+          )
+        ),
+        h('div', { className: 'dsv-settings-hint' }, '只影响左侧栏入口；会话顶部入口始终是小胶囊')
+      )
+    ),
 
     /* ── 外观 ─────────────────────────────────────────── */
     h(

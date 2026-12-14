@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const code = readFileSync(join(root, 'lib', 'client.js'), 'utf8')
+const pkgName = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).name
 
 const storage = new Map()
 const listeners = new Map()
@@ -43,7 +44,7 @@ const call = new Function('window', 'document', 'localStorage', code)
 call(globalThis.window, globalThis.document, globalThis.localStorage)
 
 const entry = globalThis.__captured
-if (!entry || entry.id !== 'dsh-vscode-ide' || typeof entry.factory !== 'function') {
+if (!entry || entry.id !== pkgName || typeof entry.factory !== 'function') {
   console.error('✗ 没有捕获到 __ModuleLoader__.load 调用')
   process.exit(1)
 }

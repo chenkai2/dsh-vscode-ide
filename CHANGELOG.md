@@ -5,9 +5,133 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions
 
 Per-release cadence: feature work lands on `main` without version bumps; the version and the git tag are created
 only when a release is actually published. Intermediate iterations are collapsed into the release they belong to.
+Unreleased entries accumulate under `## Unreleased` and are folded into the version they ship with.
 
 Version format: `MAJOR.MINOR.PATCH` where **PATCH starts at 10** (10, 11, 12 … 99) and always has two digits.
 When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` → `1.2.10`).
+
+## Unreleased
+
+### Changed
+
+- 包名改为 `@chenkai114/dsh-vscode-ide`（自己维护的 scope）。上游 `dsh-vscode-ide` 归 `dshcodespace`，
+  同名包无法由本仓库发布，两者是独立的包；`install.mjs` 与冒烟断言改为从 `package.json` 读名字
+
+### Added
+
+- GitHub Actions 发布工作流（`.github/workflows/publish.yml`）：npm Trusted Publishing（OIDC，无需 token），
+  由 GitHub Release 或手动触发；带 `release:check`（只允许前进一步，防止空号）与 `prepublishOnly` 本地发布护栏
+
+### Fixed
+
+- 适配 DSH 0.3.0：`engines.dsh` 从 `>=0.1.3-alpha.2 <0.3.0-0` 放宽到 `<0.4.0-0`。此前 0.3.0 会把整个 bundle
+  判成 `incompatible-version` 直接跳过，插件在 0.3.0 上完全不加载
+- 侧栏入口不再触发 `layout.selectPanel: main panel "dsv.launcher" is not registered`：本插件是自绘窗口，
+  没有 main 槽位，而 0.3.0 的侧栏会把每一行都当成主面板去选中。入口按钮改为拦住冒泡；入口位置设为
+  「会话顶部」或「关闭」时不再注册侧栏那一行（此前会留下一个点了就报错的空行）
+
+## 1.1.14 — 2026.12.11
+
+### Fixed
+
+- 编辑器热加载的四个跟进项（#11）：
+  1. 「保存全部」的聚合确认若停留超过 5 秒，写盘前会重新探测磁盘；等待期间又被改过、且不在确认名单里的文件
+     改为跳过并提示，不再按过期的探测结果静默覆盖；
+  2. 点开文件时带的强制检查不再被在途的那一轮吞掉——撞上时排队补跑一次，失败退避期里点开也能立刻刷新；
+  3. 超大文件（> 2 MiB）的「磁盘回到基线」判断移到 oversize 短路之前，冲突标记不会因短路而残留；
+  4. 「已取消保存 / 已取消保存全部」这类用户操作的提示获得 4 秒静默期，不再被后台轮询的「磁盘已变更」
+     在约 2 秒后顶掉。
+
+- 右侧分屏在「预览标签被替换」后静默空白：预览替换走 `forceClose`，它销毁了模型却没有松开分屏，
+  `secondary` 仍指向一个已销毁模型（标题还挂着文件名，编辑器已空）。现在 `close` / `forceClose` /
+  `closeAll` 共用同一处松开逻辑（#9）
+- 编辑器：已打开的文件在磁盘上被外部改动（`git checkout` / `git pull` / 别的编辑器或 agent 写盘）后
+  不再需要关掉标签重开。窗口重新获得焦点、页面重新可见、从速览恢复以及 3 秒一次的低频轮询都会比对
+  `stat` 的 `{size, mtimeMs}`：干净标签直接按磁盘内容重载（保持光标与滚动、清掉草稿），脏标签只记冲突、
+  绝不覆盖用户内容（#8）
+- 脏标签遇到外部改动时，标签上标出「磁盘已变更」并提供「重新加载」入口（右键菜单与命令面板同样可用）；
+  这类标签保存前必须先确认，不会静默把旧内容写回去覆盖外部修改（#8）
+- 保存前的冲突判定不依赖后台检查留下的标记：每次保存都会重新 `stat` 一次磁盘版本，所以后台轮询还没跑到
+  （页面不可见、窗口关闭、退避期内）时按 Ctrl+S 也不会静默覆盖外部改动（#8）
+- 「保存全部」按真实写盘结果计数，冲突文件聚合成一次确认，取消的不会再被算成「已保存 N 个文件」
+- 自动刷新失败（宿主 API 不可用、`EACCES`、403 等）时给一次「自动刷新暂时不可用」的提示，不再无声失效；
+  工作台窗口关闭后也不再继续轮询磁盘
+- 已删除 / 被换成目录的文件不再提供点下去必然失败的「重新加载」入口，提示文案也不再直接抛 Node 原始错误；
+  只有**脏**标签保存会重新创建文件（干净标签按保存不再复活被 `git rm` 掉的文件），内容始终保留
+- 保存前会重新 `stat` 磁盘版本，所以「磁盘没变」时干净标签按 Ctrl+S **完全不写盘**（不再无谓刷新 mtime）；
+  只读标签（超过 2 MiB 已截断）按保存会明确提示「不会写回」，不再静默无操作
+- 按磁盘内容重载会清掉该文件的撤销历史（Monaco 固有行为）：后台重载、手动重新加载、以及干净标签按
+  Ctrl+S 触发的重载都是如此，Ctrl+Z / 重做回不到重载前的内容；内容其实没变（`touch` / `git checkout`
+  到同一份内容）时不重写模型，撤销栈不受影响
+- 文件被删除后不再每轮轮询都去 `stat`：按 3s → 6s → 12s → 24s → 封顶 30s 退避，内容留在标签里，
+  脏标签保存即重新创建文件（#8）
+- 超过 2 MiB 的只读标签只按磁盘版本记账，不再每轮重读 2 MiB（本地与远程一致，远程不再每 3 秒传一次
+  2 MiB）；「已截断」的提示也只出一次
+- 保存前的版本核对比轮询更保守：拿不到 `mtime` 时一律要求确认（轮询那边只是多重读一次，能自愈），
+  避免「新客户端 + 旧宿主」这类组合在远程工作区静默覆盖外部改动
+- 远程工作区的 `read` / `write` 现在回填服务端真实 `mtime`（各多一次 SFTP `stat`，相对整文件传输可忽略）；
+  此前 `read` 固定返回 0、`write` 返回本机 `Date.now()`，与 `stat` 的服务端时间永不相等，导致远程
+  「磁盘没变」这个判定恒为假 —— 每个干净标签每 3 秒整文件重读一次，脏标签每次 Ctrl+S 都弹覆盖确认
+- 干净标签在磁盘变了时按 Ctrl+S 会按磁盘内容重载，而不是把打开时的旧内容写回去覆盖外部修改
+- 冲突提示不再每轮重复弹出（只在新发现冲突时提示一次）；「保存全部」复用探测结果，远程不再对每个文件
+  探两次磁盘；`is a directory` / `too large` 之类的宿主错误码也翻成了中文提示
+- 后台检查挂住时（`stat`/`read` 没有超时）不会再把工作台 UI 的刷新永久压住：攒批刷新最多 5 秒就会强制放行
+
+### Known limits
+
+- 远程工作区的 `mtime` 只有秒级（宿主按秒 × 1000 返回），同一秒内、大小不变的两次写入可能漏检；
+  本地工作区是毫秒级
+- 拿不到 `mtime` 时（旧宿主、或读完到取时间之间文件被删）版本比较退化成只比 `size`：
+  此时同一大小的改动检测不到，会等下一次真正改变大小时才同步；保存前会先要求确认一次
+  （「无法确认是否被改过」），避免在不知道磁盘状态时静默覆盖
+- 保存前的磁盘校验与写盘之间仍有毫秒级窗口，外部写入撞进这个窗口仍可能被覆盖。彻底消除需要宿主支持
+  compare-and-swap（写入时带 expected size/mtime，不一致就返回冲突），而本 issue 限定不新增后端 API
+
+## 1.1.13 — 2026.11.22
+
+### Fixed
+
+- 「添加工作区」默认落在**本地目录**，并且只在切到「远程目录」时才请求连接列表：远端 API 不可用
+  或很慢的部署（远程访问 / 反向代理 + 只配了 `connection.trustedHosts` 的机器）不会再被一个用不到的
+  请求拖住 8 秒，也不会把「读取连接列表失败」显示在本地目录页
+- 首次打开对话框仍会发一次 `listProfiles`：`mode` 的初始值还是 `remote`，打开时触发的效果会先看到
+  这一帧的值。初始值改成 `local` 后与上面的描述一致
+- 本地与远端的错误分开记录，只在各自的标签页显示；远端失败提供「重试」，切回本地即消失
+- 应用内目录浏览不再隐藏点目录：服务器上的 home（`/root`）常常只有 `.cache`/`.config`/`.npm`，
+  过滤后会空成「没有子目录」，反而挡住选择
+- 深色主题下对话框白底白字：背景用了不存在的令牌 `--dsw-alias-bg-l1`，退化成了 `#fff`。改用
+  `--dsw-alias-bg-layer-1`（输入框用 `--dsw-alias-bg-base`），与 DSH 的深色主题一致
+- 远程目录在「用 `connection` 配置可信域」的部署上一律 403 `untrusted host`：宿主半边的信任判定只采样
+  启动参数（`webStartup`/`webRuntime.trustedHosts`），看不到 `cordis.patch.yml` 里的
+  `connection.config.trustedHosts`。现在改为回落到宿主自己的准入（`connection.admit`，`/api` 网关用的
+  同一个 fence），只把 403 源站拒绝当成不可信；`x-requested-with` 仍强制，插件自己的凭据模型不变（#5）
+
+### Build
+
+- `package-lock.json` 与 `package.json` 重新同步：此前 4 个直接依赖（`@deepseek-ai/cosmokit`、
+  `@deepseek-ai/schemastery`、`@homebridge/node-pty-prebuilt-multiarch`、`yaml`）不在锁文件里，
+  `npm ci` 直接 EUSAGE，CI 全红
+
+## 1.1.12 — 2026.11.14
+
+### Fixed
+
+- “添加工作区”的本地目录不再在宿主没有系统选择器时失败：远程访问 / 反向代理部署下 DSH 合成的是应用内浏览
+  （`directoryPicker` 能力为 `browse`），旧行为把 `directoryPicker.pick needs the native capability` 直接抛在
+  对话框里。现在该标签页会先探测宿主合成的通路：能列目录就渲染应用内目录浏览器（宿主路径、上一级、进入子目录、
+  “使用此目录”），系统选择器可用时保持原有按钮与行为
+- 目录列表不再滚不动：对话框挂在侧栏/会话的 DOM 里，DSH 侧栏的滚动手势（`scroll-handoff`）会
+  `preventDefault` 并滚动自己的滚动区，把列表的原生滚动一起吞掉。现在对话框在本层截住 `wheel`
+  （原生监听，早于祖先），并给列表加 `overscroll-behavior: contain`，滚动回到列表本身
+
+### Changed
+
+- 左侧栏入口新增「与导航行一致」样式并作为默认：16px 线条图标 + 文字、透明底、悬停才出浅底，
+  打开时只做轻微标记；原来的高亮蓝色按钮保留为可选项，不再是一上来就抢注意力（#3）
+- 会话顶部（「对话 / 轨迹」那一排右侧、和「标准模式」同排）新增一个轻量胶囊入口（#3）
+- 设置页新增「入口位置」与「入口样式」：位置可选 左侧栏 + 会话顶部（默认）/ 仅左侧栏 / 仅会话顶部 /
+  不显示；样式可选 与导航行一致（默认）/ 高亮按钮（1.1.11 及以前）。选「不显示」时仍可用
+  `Ctrl+Alt+I` 或命令面板打开
 
 ## 1.1.11 — 2026.11.05
 

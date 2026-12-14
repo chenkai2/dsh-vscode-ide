@@ -28,6 +28,11 @@ export function EditorPane() {
   const activeTab = snap.tabs.find((tab) => tab.key === snap.active)
   const isDiff = activeTab?.kind === 'diff'
   const empty = snap.tabs.length === 0
+  // 错误 / 加载态优先，notice 退到第二行：notice 存在时不能把真实错误盖掉 5 秒
+  const failure = snap.status.phase !== 'ready' ? snap.status.message : null
+  const notice = snap.notice
+  const toast = failure ?? notice
+  const isError = Boolean(failure) && snap.status.phase === 'error'
 
   React.useEffect(() => {
     const element = editorRef.current
@@ -62,16 +67,17 @@ export function EditorPane() {
       }),
       h('div', { ref: diffRef, className: 'dsv-diff', style: isDiff ? undefined : { display: 'none' } }),
       empty ? h(Welcome, { loading: snap.status.phase === 'loading' }) : null,
-      snap.status.message && snap.status.phase !== 'ready'
+      toast
         ? h(
             'div',
             {
               className: 'dsv-editor-toast',
-              'data-kind': snap.status.phase,
-              style: snap.status.phase === 'error' ? { cursor: 'pointer' } : undefined,
-              onClick: snap.status.phase === 'error' ? () => workspace.retry() : undefined
+              'data-kind': failure ? snap.status.phase : 'info',
+              style: isError ? { cursor: 'pointer' } : undefined,
+              onClick: isError ? () => workspace.retry() : undefined
             },
-            snap.status.message
+            failure ? h('div', null, failure) : null,
+            notice ? h('div', { className: 'dsv-editor-toast-notice' }, notice) : null
           )
         : null
     )
