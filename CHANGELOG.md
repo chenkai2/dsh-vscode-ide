@@ -12,6 +12,11 @@ When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` →
 
 ## Unreleased
 
+### Added
+
+- GitHub Actions 发布工作流（`.github/workflows/publish.yml`）：npm Trusted Publishing（OIDC，无需 token），
+  由 GitHub Release 或手动触发；带 `release:check`（只允许前进一步，防止空号）与 `prepublishOnly` 本地发布护栏
+
 ### Fixed
 
 - 适配 DSH 0.3.0：`engines.dsh` 从 `>=0.1.3-alpha.2 <0.3.0-0` 放宽到 `<0.4.0-0`。此前 0.3.0 会把整个 bundle
