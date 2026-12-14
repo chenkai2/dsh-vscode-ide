@@ -168,9 +168,8 @@ node install.mjs --profile "$env:USERPROFILE\.dsh\profiles\desktop"
 | Workflow filename | `publish.yml` |
 | Environment | `npm-publish` |
 
-> 包必须属于该账号。上游包名 `dsh-vscode-ide` 归 `dshcodespace`；在自己账号下发这个名字会被 npm
-> 拒绝（403/404）。要么让维护者把你加成 maintainer，要么把 `package.json` 的 `name` 换成自己的
-> scope（例如 `@chenkai114/dsh-vscode-ide`）—— 工作流发布的就是 manifest 里的 name，不做改名。
+> 包名是 `@chenkai114/dsh-vscode-ide`（自己维护的 scope）。上游的 `dsh-vscode-ide` 归
+> `dshcodespace`，本仓库不发布那个名字——两者是两个独立的包。
 
 ### 发布流程
 

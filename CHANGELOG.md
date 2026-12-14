@@ -12,6 +12,11 @@ When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` →
 
 ## Unreleased
 
+### Changed
+
+- 包名改为 `@chenkai114/dsh-vscode-ide`（自己维护的 scope）。上游 `dsh-vscode-ide` 归 `dshcodespace`，
+  同名包无法由本仓库发布，两者是独立的包；`install.mjs` 与冒烟断言改为从 `package.json` 读名字
+
 ### Added
 
 - GitHub Actions 发布工作流（`.github/workflows/publish.yml`）：npm Trusted Publishing（OIDC，无需 token），

@@ -2,4 +2,4 @@
 # The client half is served by DSH itself from lib/client.js.
 - insert:
     - id: vscode-ide
-      name: 'dsh-vscode-ide'
+      name: '@chenkai114/dsh-vscode-ide'

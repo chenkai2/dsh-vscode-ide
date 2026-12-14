@@ -21,7 +21,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const SRC = dirname(fileURLToPath(import.meta.url))
-const PKG = 'dsh-vscode-ide'
+const PKG = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'package.json'), 'utf8')).name
 const PATCH_ID = 'vscode-ide'
 
 const args = process.argv.slice(2)
