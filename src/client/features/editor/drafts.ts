@@ -9,7 +9,8 @@
  */
 
 const KEY = 'dsv:drafts.v1'
-const MAX_ENTRY = 512 * 1024
+/** 单条草稿的上限；超过它的内容 putDraft 会拒收（调用方据此不关标签） */
+export const DRAFT_MAX_ENTRY = 512 * 1024
 const MAX_TOTAL = 4 * 1024 * 1024
 
 export type Draft = {
@@ -71,7 +72,7 @@ export function getDraft(key: string): Draft | undefined {
  *   调用方（关闭标签/切换 Root）据此决定不能丢这份内容。
  */
 export function putDraft(key: string, draft: Draft): boolean {
-  if (draft.text.length > MAX_ENTRY) return false
+  if (draft.text.length > DRAFT_MAX_ENTRY) return false
   const store = read()
   store[key] = draft
   return write(trim(store))

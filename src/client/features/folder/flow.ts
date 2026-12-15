@@ -36,7 +36,7 @@ let lastRoot: string | null = null
  *     失效，之后每个请求都 400 而界面毫无提示。内核 `beforeSwitch` 已经跳过这类守卫，这里
  *     再挡一次是为了让这条不变量跟着 feature 走；收尾用一条非阻塞提示说明关了哪些标签
  *     （见 `applyFolderSwitch`）；
- *   - `open` / `link`：只有这次换根真的会关掉**有未保存改动**的标签时才问（`countDirtyOutside`
+ *   - `open` / `link`：只有这次换根真的会关掉**有未保存改动**的标签时才问（`countOutside`
  *     与实际关标签用的是同一个判据），其余情况不打扰；
  *   - 窗口没开着（`layout.open === false`）时也不弹：`window.confirm` 同步阻塞整页，而这时
  *     没有人盯着看，拦下来只会把 Root 留在旧目录。
@@ -51,10 +51,10 @@ export function installSwitchGuard(): () => void {
 function allowSwitch(next: SwitchRequest): boolean {
   if (next.reason === 'session') return true
   if (!layout.getSnapshot().open) return true
-  // 只有会关掉未保存内容时才值得打断；两个数字都报给用户（会关多少、其中多少未保存）
-  const { outside, dirty } = workspace.countOutside(next.root)
+  // 只有会关掉未保存内容时才值得打断；数字都报给用户（会关多少、其中多少未保存、多少会留在原处）
+  const { outside, dirty, kept } = workspace.countOutside(next.root)
   if (dirty === 0) return true
-  return window.confirm(COPY.unsavedConfirm(outside, dirty))
+  return window.confirm(COPY.unsavedConfirm(outside, dirty, kept))
 }
 
 /**
@@ -80,7 +80,8 @@ export function applyFolderSwitch(signal: FolderSwitch): void {
   lastRoot = root
 
   const { closed, dirtyClosed, kept } = workspace.discardOutside(root)
-  if (signal.reason !== 'session' || (closed === 0 && kept === 0)) return
+  // 只在真的关掉了东西时提示：`kept` 的标签会一直留在栏里，每次都提一句只会变成噪音
+  if (signal.reason !== 'session' || closed === 0) return
   // 会话切换没人点过确认框，用一条会自己消失的提示交代清楚（含「有几个没关、为什么」）
   workspace.notify(COPY.switched({ root, closed, dirtyClosed, kept }))
 }

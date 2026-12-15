@@ -11,7 +11,7 @@
 
 import { folder } from '../../../kernel/folder'
 import { api, type Entry, type ReadResult } from '../../../kernel/transport'
-import { getDraft, putDraft, removeDraft } from '../drafts'
+import { DRAFT_MAX_ENTRY, getDraft, putDraft, removeDraft } from '../drafts'
 import { layout } from '../../../kernel/layout'
 import { statusInfo } from '../../../kernel/status'
 import { problemsStore, type Problem } from '../problems'
@@ -1799,19 +1799,29 @@ export const workspace = {
    * 给「切换 Folder」的守卫用：它据此决定要不要先问一次、以及确认框里报哪几个数字。
    * 判据与 `discardOutside` 完全一致，所以「问不问」和「会不会真关掉东西」不会打架。
    *
+   * 内容装不进草稿的标签（见 `dropTabs` 的 `kept`）不算进 `outside`/`dirty`：它们**不会**被关掉，
+   * 算进来只会让确认框多报一个数字，并让用户每次换根都被问一件已经处理不了的事。
+   *
    * @param root 新 Root 的绝对路径。
-   * @returns `outside` 会被关掉的标签数，`dirty` 其中内容未保存的个数。
+   * @returns `outside` 会被关掉的标签数，`dirty` 其中内容未保存的个数，`kept` 会留在原处的个数。
    */
-  countOutside(root: string): { outside: number; dirty: number } {
+  countOutside(root: string): { outside: number; dirty: number; kept: number } {
     const base = keyOf(root)
     let outside = 0
     let dirty = 0
+    let kept = 0
     for (const tab of tabs) {
       if (isUnderRoot(tab.key, base)) continue
+      // 与 putDraft 的拒收条件对齐：单条超限的脏标签关不掉，留着是唯一副本
+      const model = models.get(tab.key)
+      if (tab.dirty && model && model.getValue().length > DRAFT_MAX_ENTRY) {
+        kept += 1
+        continue
+      }
       outside += 1
       if (tab.dirty) dirty += 1
     }
-    return { outside, dirty }
+    return { outside, dirty, kept }
   },
 
   /**

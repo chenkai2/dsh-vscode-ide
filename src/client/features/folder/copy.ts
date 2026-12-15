@@ -20,8 +20,10 @@ export const COPY = {
    * 切换前的一次确认：两个数字都报（会关掉多少、其中多少未保存），
    * 并说清楚草稿能装下的会存进草稿、装不下的留在原处。
    */
-  unsavedConfirm: (closing: number, dirty: number) =>
-    `切换目录会关闭 ${closing} 个标签（其中 ${dirty} 个未保存）：未保存内容会存入草稿，超过 512 KB 的会留在原处。仍然切换？`,
+  unsavedConfirm: (closing: number, dirty: number, kept: number) =>
+    `切换目录会关闭 ${closing} 个标签（其中 ${dirty} 个未保存）：未保存内容会存入草稿`
+    + (kept > 0 ? `；另有 ${kept} 个超过 512 KB，会留在原处（在新目录下保存会失败，请手动另存）` : '')
+    + '。仍然切换？',
   /**
    * 会话驱动换根后的非阻塞提示：DSH 那边已经切完，不该用模态去纠结果。
    *
@@ -29,20 +31,19 @@ export const COPY = {
    * 不然用户会以为新目录下的标签就是它们的落点。
    */
   switched: (info: { root: string; closed: number; dirtyClosed: number; kept: number }) => {
-    const parts: string[] = []
+    const parts: string[] = [`已切换到 ${info.root}`]
     if (info.closed > 0) {
       parts.push(
         info.dirtyClosed > 0
-          ? `已切换到 ${info.root}，关闭了 ${info.closed} 个旧目录标签（其中 ${info.dirtyClosed} 个未保存，内容已存入草稿）`
-          : `已切换到 ${info.root}，关闭了 ${info.closed} 个旧目录标签`
+          ? `关闭了 ${info.closed} 个旧目录标签（其中 ${info.dirtyClosed} 个未保存，内容已存入草稿）`
+          : `关闭了 ${info.closed} 个旧目录标签`
       )
     }
     if (info.kept > 0) {
       parts.push(
-        `${info.kept} 个标签超过 512 KB 或草稿写入失败，已保留在原处（它们在新目录下保存会失败，请手动另存）`
+        `${info.kept} 个标签因为太大没能转存草稿（或转存失败），已留在标签栏：在新目录下保存会失败，请自行另存`
       )
     }
-    if (parts.length === 0) parts.push(`已切换到 ${info.root}`)
     return parts.join('；')
   },
   /** 挑选器既不返回也不报错（桌面壳窗口被吞）：按「没有选择」收场（秒数由调用方按实际超时传入） */
