@@ -80,8 +80,10 @@ export function applyFolderSwitch(signal: FolderSwitch): void {
   lastRoot = root
 
   const { closed, dirtyClosed, kept } = workspace.discardOutside(root)
-  // 只在真的关掉了东西时提示：`kept` 的标签会一直留在栏里，每次都提一句只会变成噪音
-  if (signal.reason !== 'session' || closed === 0) return
+  // `kept` 是「关不掉、只能留在原处」的标签：它们在新根下保存会失败，必须说出来（否则用户要等
+  // 下一次 Ctrl+S 撞 403 才知道）。会话路径 additionally 只在真的关掉了东西时提示，避免每次换根
+  // 都重复同一句话；手动/链接路径只要出现 kept 就提示一次，因为那是用户刚做的动作。
+  if (kept === 0 && (signal.reason !== 'session' || closed === 0)) return
   // 会话切换没人点过确认框，用一条会自己消失的提示交代清楚（含「有几个没关、为什么」）
   workspace.notify(COPY.switched({ root, closed, dirtyClosed, kept }))
 }
