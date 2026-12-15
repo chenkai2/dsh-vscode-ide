@@ -9,6 +9,7 @@
  * 这就是不依赖 dock、也不需要任何补丁的「多标签」实现。
  */
 
+import { folder } from '../../../kernel/folder'
 import { api, type Entry, type ReadResult } from '../../../kernel/transport'
 import { getDraft, putDraft, removeDraft } from '../drafts'
 import { layout } from '../../../kernel/layout'
@@ -326,8 +327,13 @@ function forgetKeyKeepDraft(key: string) {
   oversizeSeen.delete(key)
 }
 
-/** 一次「倒标签」的结果：一共关掉几个、其中几个有未保存改动 */
-type DropResult = { closed: number; dirtyClosed: number }
+/**
+ * 一次「倒标签」的结果。
+ *
+ * `dirtyClosed` 只统计**内容已写进草稿**的未保存标签；`kept` 是「本该关掉、但内容装不进草稿
+ * 所以留在原处」的个数。调用方要靠这两个数如实报告，别把没保存的算成已保留。
+ */
+type DropResult = { closed: number; dirtyClosed: number; kept: number }
 
 /**
  * 倒掉满足条件的标签并回收模型。
@@ -336,28 +342,46 @@ type DropResult = { closed: number; dirtyClosed: number }
  * 这样「关闭标签」不会顺手把草稿清掉。
  */
 function dropTabs(shouldDrop: (tab: WorkspaceTab) => boolean, options: { keepDrafts?: boolean } = {}): DropResult {
+  // 无条件自增：`?folder=` 那次换根常常发生在 restoreTabs 还在读盘时，此时标签栏还是空的，
+  // 「一条都不用关」也要让恢复队列里的旧目录标签作废，否则它们会被继续灌进新 Root。
+  restoreToken += 1
+
   const dropped = tabs.filter(shouldDrop)
-  if (dropped.length === 0) return { closed: 0, dirtyClosed: 0 }
-  const dropping = new Set(dropped.map((tab) => tab.key))
+  if (dropped.length === 0) return { closed: 0, dirtyClosed: 0, kept: 0 }
+
+  let dirtyClosed = 0
+  let kept = 0
+  const dropping = new Set<string>()
+  for (const tab of dropped) {
+    const model = models.get(tab.key)
+    if (options.keepDrafts && tab.dirty && model) {
+      const base = baseInfo.get(tab.key)
+      const stored = putDraft(tab.key, {
+        text: model.getValue(),
+        at: Date.now(),
+        size: base?.size ?? 0,
+        mtimeMs: base?.mtimeMs ?? 0
+      })
+      if (!stored) {
+        // 超过单条预算或存储写不进去：这份内容没有第二处副本，标签留在原处
+        kept += 1
+        continue
+      }
+      dirtyClosed += 1
+    }
+    dropping.add(tab.key)
+  }
 
   // 分屏不能继续握着要销毁的模型（没被关掉的那栏不动）
   if (secondary && dropping.has(secondary.key)) detachSecondaryModel(secondary.key)
 
-  let dirtyClosed = 0
-  for (const tab of dropped) {
-    const model = models.get(tab.key)
-    if (options.keepDrafts && model && tab.dirty) {
-      dirtyClosed += 1
-      const base = baseInfo.get(tab.key)
-      cancelDraftTimer(tab.key)
-      putDraft(tab.key, { text: model.getValue(), at: Date.now(), size: base?.size ?? 0, mtimeMs: base?.mtimeMs ?? 0 })
-    }
+  for (const key of dropping) {
     try {
-      model?.dispose()
+      models.get(key)?.dispose()
     } catch {
       /* ignore */
     }
-    const pair = diffModels.get(tab.key)
+    const pair = diffModels.get(key)
     if (pair) {
       try {
         pair.original?.dispose()
@@ -365,29 +389,39 @@ function dropTabs(shouldDrop: (tab: WorkspaceTab) => boolean, options: { keepDra
       } catch {
         /* ignore */
       }
-      diffModels.delete(tab.key)
+      diffModels.delete(key)
     }
-    models.delete(tab.key)
-    savedVersion.delete(tab.key)
-    baseInfo.delete(tab.key)
-    if (options.keepDrafts) forgetKeyKeepDraft(tab.key)
-    else forgetKey(tab.key)
+    models.delete(key)
+    savedVersion.delete(key)
+    baseInfo.delete(key)
+    if (options.keepDrafts) forgetKeyKeepDraft(key)
+    else forgetKey(key)
   }
-  // 正在跑的 restoreTabs 见到令牌变化就停手：否则旧目录的标签会在清空之后又冒出来
-  restoreToken += 1
+
   tabs = tabs.filter((tab) => !dropping.has(tab.key))
   active = active && !dropping.has(active) ? active : (tabs[tabs.length - 1]?.key ?? null)
   syncEditor()
   publish()
-  return { closed: dropped.length, dirtyClosed }
+  return { closed: dropping.size, dirtyClosed, kept }
 }
 
-/** 标签是否落在 `root` 之下；key 是路径的小写（`keyOf`），所以按小写前缀比 */
-function isUnderRoot(key: string, root: string): boolean {
-  const base = root.replace(/[\\/]+$/, '')
-  // 根就是 `/` 或 `C:\`：所有绝对路径都在它下面
+/** 路径归一：分隔符统一成 `/`、去掉尾部分隔符（Windows 与 Unix 写法才比得动） */
+function normalizePathKey(path: string): string {
+  return path.replace(/\\/g, '/').replace(/\/+$/, '')
+}
+
+/**
+ * 标签是否落在 `rootKey` 之下。
+ *
+ * @param key 标签 key（小写绝对路径，见 `keyOf`）。
+ * @param rootKey 当前 Root 的 key（同样是小写绝对路径）。
+ */
+function isUnderRoot(key: string, rootKey: string): boolean {
+  const base = normalizePathKey(rootKey)
+  // 根就是 `/` 或 `C:/`：所有绝对路径都在它下面
   if (!base) return true
-  return key === base || key.startsWith(`${base}/`) || key.startsWith(`${base}\\`)
+  const target = normalizePathKey(key)
+  return target === base || target.startsWith(`${base}/`)
 }
 
 /** 打开文件时把上次没保存的草稿接回来 */
@@ -1515,6 +1549,10 @@ export const workspace = {
       if (!item || typeof item.path !== 'string') continue
       const name = typeof item.name === 'string' ? item.name : item.path.split(/[\\/]/).pop() ?? item.path
       if (mine !== restoreToken) return
+      // 恢复期间 Root 可能已经换成别的目录（例如 `?folder=` 异步解析完）：旧目录的文件不恢复，
+      // 否则它们会在新根下每次保存/读盘都 403（`outside`）
+      const root = folder.getSnapshot().root
+      if (root && !isUnderRoot(keyOf(item.path), keyOf(root))) continue
       await workspace.openEntry({ path: item.path, name, dir: false, size: 0, mtimeMs: 0 }, { cancelled: () => mine !== restoreToken })
       // 恢复途中 Folder 换了（或被整体倒掉）：旧目录的标签不该继续往里塞
       if (mine !== restoreToken) return
@@ -1756,30 +1794,39 @@ export const workspace = {
   },
 
   /**
-   * 新 Root 之外还有几个标签有未保存改动（只数不关）。
+   * 新 Root 之外还有几个标签、其中几个有未保存改动（只数不关）。
    *
-   * 给「切换 Folder」的守卫用：它据此决定要不要先问一次。判据与 `discardOutside` 完全一致，
-   * 所以「问不问」和「会不会真关掉东西」不会打架。
+   * 给「切换 Folder」的守卫用：它据此决定要不要先问一次、以及确认框里报哪几个数字。
+   * 判据与 `discardOutside` 完全一致，所以「问不问」和「会不会真关掉东西」不会打架。
    *
    * @param root 新 Root 的绝对路径。
-   * @returns 会被这次换根关掉、且内容未保存的标签数。
+   * @returns `outside` 会被关掉的标签数，`dirty` 其中内容未保存的个数。
    */
-  countDirtyOutside(root: string): number {
+  countOutside(root: string): { outside: number; dirty: number } {
     const base = keyOf(root)
-    return tabs.filter((tab) => tab.dirty && !isUnderRoot(tab.key, base)).length
+    let outside = 0
+    let dirty = 0
+    for (const tab of tabs) {
+      if (isUnderRoot(tab.key, base)) continue
+      outside += 1
+      if (tab.dirty) dirty += 1
+    }
+    return { outside, dirty }
   },
 
   /**
-   * 关掉不在 `root` 之下的标签（草稿保留），返回关掉多少、其中多少个未保存。
+   * 关掉不在 `root` 之下的标签（草稿保留）。
    *
    * 给「切换 Folder」用：新根之外的标签在新根下必然读不到也存不了（`resolveInside` 会拒），
    * 留在标签栏只会误导；新根之内的标签不动 —— 换到子目录/父目录时它们照样能用。
    * 草稿按绝对路径存（`dsv:drafts.v1`），回到旧目录还能接回来。
    *
+   * 内容装不进草稿（单条超过 512 KB、配额写满）的标签**不关**：那是这份内容唯一的副本。
+   *
    * @param root 新 Root 的绝对路径。
-   * @returns 关掉的标签数与其中未保存的个数。
+   * @returns `closed` 关掉的标签数、`dirtyClosed` 其中未保存的个数、`kept` 因草稿写不进而留下的个数。
    */
-  discardOutside(root: string): { closed: number; dirtyClosed: number } {
+  discardOutside(root: string): { closed: number; dirtyClosed: number; kept: number } {
     const base = keyOf(root)
     return dropTabs((tab) => !isUnderRoot(tab.key, base), { keepDrafts: true })
   },

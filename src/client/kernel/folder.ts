@@ -62,6 +62,9 @@ const SCHEMA_VERSION = 1
 /**
  * `pending`：会话还没挂上时用户选的目录，等第一个 sessionId 出现后迁移进 `bySession`。
  * 单独一个字段，不占 `bySession` 的真实会话键空间（也不受 `forget(sessionId)` 影响）。
+ *
+ * TTL 从「选择那一刻」起算，到期即放弃这次选择并回落到会话 cwd。也就是说：选完就把页面关掉、
+ * 隔天再开会话时不该被它顶掉；反过来，页面一直开着但过了 10 分钟才点进会话，那次选择也已经作废。
  */
 type FolderMemory = { version: number; bySession: Record<string, string>; pending?: { path: string; at: number } }
 
@@ -83,7 +86,7 @@ function readMemory(): FolderMemory {
       if (typeof value === 'string' && isAbsolutePath(value)) bySession[id] = value
     }
     const rawPending = parsed.pending as unknown
-    const pendingPath = typeof rawPending === 'string' ? rawPending : rawPending && typeof rawPending === 'object' && typeof (rawPending as { path?: unknown }).path === 'string' ? (rawPending as { path: string }).path : ''
+    const pendingPath = rawPending && typeof rawPending === 'object' && typeof (rawPending as { path?: unknown }).path === 'string' ? (rawPending as { path: string }).path : ''
     const pendingAt = rawPending && typeof rawPending === 'object' && typeof (rawPending as { at?: unknown }).at === 'number' ? (rawPending as { at: number }).at : 0
     const fresh = pendingPath && isAbsolutePath(pendingPath) && Date.now() - pendingAt < PENDING_TTL_MS
     const pending = fresh ? { path: pendingPath, at: pendingAt } : undefined

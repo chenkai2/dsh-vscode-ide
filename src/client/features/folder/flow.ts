@@ -51,14 +51,15 @@ export function installSwitchGuard(): () => void {
 function allowSwitch(next: SwitchRequest): boolean {
   if (next.reason === 'session') return true
   if (!layout.getSnapshot().open) return true
-  const dirty = workspace.countDirtyOutside(next.root)
+  // 只有会关掉未保存内容时才值得打断；两个数字都报给用户（会关多少、其中多少未保存）
+  const { outside, dirty } = workspace.countOutside(next.root)
   if (dirty === 0) return true
-  return window.confirm(COPY.unsavedConfirm(dirty))
+  return window.confirm(COPY.unsavedConfirm(outside, dirty))
 }
 
 /**
- * 内核放行一次换根之后的收尾：关掉不在新 Root 之下的标签（草稿保留）、把切换前就开着的
- * 终端标注原目录；会话驱动的换根再补一条非阻塞提示。
+ * 内核放行一次换根之后的收尾：关掉不在新 Root 之下的标签（草稿保留；装不进草稿的留在原处）、
+ * 把切换前就开着的终端标注原目录；会话驱动的换根再补一条非阻塞提示。
  *
  * 放行之前内核已经过了守卫（见 `installSwitchGuard`），所以这里不再确认。
  *
@@ -78,12 +79,10 @@ export function applyFolderSwitch(signal: FolderSwitch): void {
   if (origin && origin !== root) terminal.markOriginRoot(origin)
   lastRoot = root
 
-  const { closed, dirtyClosed } = workspace.discardOutside(root)
-  if (signal.reason !== 'session' || closed === 0) return
-  // 会话切换没人点过确认框，用一条会自己消失的提示交代清楚
-  workspace.notify(
-    dirtyClosed > 0 ? COPY.switchedWithDirty(root, dirtyClosed) : COPY.switched(root, closed)
-  )
+  const { closed, dirtyClosed, kept } = workspace.discardOutside(root)
+  if (signal.reason !== 'session' || (closed === 0 && kept === 0)) return
+  // 会话切换没人点过确认框，用一条会自己消失的提示交代清楚（含「有几个没关、为什么」）
+  workspace.notify(COPY.switched({ root, closed, dirtyClosed, kept }))
 }
 
 /**
