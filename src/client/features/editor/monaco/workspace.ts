@@ -326,19 +326,28 @@ function forgetKeyKeepDraft(key: string) {
   oversizeSeen.delete(key)
 }
 
+/** 一次「倒标签」的结果：一共关掉几个、其中几个有未保存改动 */
+type DropResult = { closed: number; dirtyClosed: number }
+
 /**
- * 倒掉全部标签并回收模型。
+ * 倒掉满足条件的标签并回收模型。
  *
  * `keepDrafts` 时把防抖窗口里还没落盘的草稿先补写一次，再按 `forgetKeyKeepDraft` 收尾，
- * 这样「切换目录」不会顺手把草稿清掉。
+ * 这样「关闭标签」不会顺手把草稿清掉。
  */
-function dropAllTabs(options: { keepDrafts?: boolean } = {}) {
-  // 所有模型都会被销毁，分屏不能继续握着其中任何一个
-  if (secondary) detachSecondaryModel(secondary.key)
+function dropTabs(shouldDrop: (tab: WorkspaceTab) => boolean, options: { keepDrafts?: boolean } = {}): DropResult {
+  const dropped = tabs.filter(shouldDrop)
+  if (dropped.length === 0) return { closed: 0, dirtyClosed: 0 }
+  const dropping = new Set(dropped.map((tab) => tab.key))
 
-  for (const tab of tabs) {
+  // 分屏不能继续握着要销毁的模型（没被关掉的那栏不动）
+  if (secondary && dropping.has(secondary.key)) detachSecondaryModel(secondary.key)
+
+  let dirtyClosed = 0
+  for (const tab of dropped) {
     const model = models.get(tab.key)
     if (options.keepDrafts && model && tab.dirty) {
+      dirtyClosed += 1
       const base = baseInfo.get(tab.key)
       cancelDraftTimer(tab.key)
       putDraft(tab.key, { text: model.getValue(), at: Date.now(), size: base?.size ?? 0, mtimeMs: base?.mtimeMs ?? 0 })
@@ -366,10 +375,19 @@ function dropAllTabs(options: { keepDrafts?: boolean } = {}) {
   }
   // 正在跑的 restoreTabs 见到令牌变化就停手：否则旧目录的标签会在清空之后又冒出来
   restoreToken += 1
-  tabs = []
-  active = null
+  tabs = tabs.filter((tab) => !dropping.has(tab.key))
+  active = active && !dropping.has(active) ? active : (tabs[tabs.length - 1]?.key ?? null)
   syncEditor()
   publish()
+  return { closed: dropped.length, dirtyClosed }
+}
+
+/** 标签是否落在 `root` 之下；key 是路径的小写（`keyOf`），所以按小写前缀比 */
+function isUnderRoot(key: string, root: string): boolean {
+  const base = root.replace(/[\\/]+$/, '')
+  // 根就是 `/` 或 `C:\`：所有绝对路径都在它下面
+  if (!base) return true
+  return key === base || key.startsWith(`${base}/`) || key.startsWith(`${base}\\`)
 }
 
 /** 打开文件时把上次没保存的草稿接回来 */
@@ -1734,19 +1752,47 @@ export const workspace = {
     if (tabs.length === 0) return
     const dirty = tabs.filter((tab) => tab.dirty)
     if (dirty.length > 0 && !window.confirm(`${dirty.length} 个文件有未保存的修改，确定全部关闭？`)) return
-    dropAllTabs()
+    dropTabs(() => true)
   },
 
   /**
-   * 丢弃全部标签但不弹确认，且保留草稿（`dsv:drafts.v1` 不清）。
+   * 新 Root 之外还有几个标签有未保存改动（只数不关）。
    *
-   * 给「切换 Folder」用：未保存改动已经在打开流程里确认过，而且草稿按绝对路径存，
-   * 回到旧目录时还能接回来。
+   * 给「切换 Folder」的守卫用：它据此决定要不要先问一次。判据与 `discardOutside` 完全一致，
+   * 所以「问不问」和「会不会真关掉东西」不会打架。
+   *
+   * @param root 新 Root 的绝对路径。
+   * @returns 会被这次换根关掉、且内容未保存的标签数。
    */
-  discardAll() {
-    // 即使此刻没有标签也要走一遍：正在跑的 restoreTabs 靠令牌停手，
-    // 否则旧目录的文件会在清空之后继续被塞回来
-    dropAllTabs({ keepDrafts: true })
+  countDirtyOutside(root: string): number {
+    const base = keyOf(root)
+    return tabs.filter((tab) => tab.dirty && !isUnderRoot(tab.key, base)).length
+  },
+
+  /**
+   * 关掉不在 `root` 之下的标签（草稿保留），返回关掉多少、其中多少个未保存。
+   *
+   * 给「切换 Folder」用：新根之外的标签在新根下必然读不到也存不了（`resolveInside` 会拒），
+   * 留在标签栏只会误导；新根之内的标签不动 —— 换到子目录/父目录时它们照样能用。
+   * 草稿按绝对路径存（`dsv:drafts.v1`），回到旧目录还能接回来。
+   *
+   * @param root 新 Root 的绝对路径。
+   * @returns 关掉的标签数与其中未保存的个数。
+   */
+  discardOutside(root: string): { closed: number; dirtyClosed: number } {
+    const base = keyOf(root)
+    return dropTabs((tab) => !isUnderRoot(tab.key, base), { keepDrafts: true })
+  },
+
+  /**
+   * 顶一条临时提示（几秒后自己消失）。
+   *
+   * 给别的 feature 用：它们没法直接写编辑器提示条，又不该为此弹模态。
+   *
+   * @param text 给用户看的一句话。
+   */
+  notify(text: string) {
+    setNotice(text, 'user')
   },
 
   /** 按绝对路径打开（快速打开用） */

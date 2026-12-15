@@ -1,12 +1,14 @@
 /**
  * 「打开文件夹」流程：资源管理器标题栏与命令面板共用同一份。
  *
- * 未保存改动的确认装在**切换前守卫**里（`folder.setBeforeSwitch`）：内核在每次换根提交之前
- * 调用它，手动打开与会话切换都经过，所以确认只有这一处。挑选目录仍在确认之前 —— 与 VS Code
- * 一致：用户在挑选器里取消时，不该先被问一次要不要丢弃改动。
+ * 未保存改动的确认装在**切换前守卫**里（`folder.setBeforeSwitch`）：内核在换根提交之前调用它，
+ * 所以「打开文件夹」这条路径不再自己问一次。同一条守卫还要处理没人点过按钮的换根（会话切换）
+ * —— 那种情况只放行 + 发一条非阻塞提示，见 `applyFolderSwitch`。挑选目录仍在确认之前，
+ * 与 VS Code 一致：用户在挑选器里取消时，不该先被问一次要不要丢弃改动。
  */
 
-import { describeFolderReason, folder, type FolderSwitch, type SwitchGuard } from '../../kernel/folder'
+import { describeFolderReason, folder, type FolderSwitch, type SwitchGuard, type SwitchRequest } from '../../kernel/folder'
+import { layout } from '../../kernel/layout'
 import { workspace } from '../editor/monaco/workspace'
 import { terminal } from '../terminal/terminal'
 import { COPY } from './copy'
@@ -19,43 +21,76 @@ const PICK_TIMEOUT_MS = 60_000
 let opening = false
 
 /**
- * 把「未保存改动确认」装进内核的切换前守卫。
+ * 最近一次见到的非空 Root。
  *
- * 内核只在真的换根时调用守卫（`previous`/`root` 为空或两者相同都不问），返回 false 就放弃
- * 这次换根、原 Root 与原标签都不动 —— 手动打开和点侧栏切会话走的是同一条。
+ * `root → null（解析失败）→ 新根` 这条链里，第二个信号带的 `previous` 是 `null`，
+ * 真正的旧目录要靠这个记住，否则那一批旧终端永远不会被标注。
+ */
+let lastRoot: string | null = null
+
+/**
+ * 切换前守卫：决定这次换根要不要先问一次。
+ *
+ * 按来源分流（`SwitchRequest.reason`）：
+ *   - `session`：DSH 已经把会话切完了，拦下来只会让 Root 卡在旧目录 —— 远端切换后旧 mirror 根
+ *     失效，之后每个请求都 400 而界面毫无提示。内核 `beforeSwitch` 已经跳过这类守卫，这里
+ *     再挡一次是为了让这条不变量跟着 feature 走；收尾用一条非阻塞提示说明关了哪些标签
+ *     （见 `applyFolderSwitch`）；
+ *   - `open` / `link`：只有这次换根真的会关掉**有未保存改动**的标签时才问（`countDirtyOutside`
+ *     与实际关标签用的是同一个判据），其余情况不打扰；
+ *   - 窗口没开着（`layout.open === false`）时也不弹：`window.confirm` 同步阻塞整页，而这时
+ *     没有人盯着看，拦下来只会把 Root 留在旧目录。
  *
  * @returns 注销守卫的清理函数。
  */
 export function installSwitchGuard(): () => void {
-  const guard: SwitchGuard = () => confirmDirtyTabs()
+  const guard: SwitchGuard = (next) => allowSwitch(next)
   return folder.setBeforeSwitch(guard)
 }
 
+function allowSwitch(next: SwitchRequest): boolean {
+  if (next.reason === 'session') return true
+  if (!layout.getSnapshot().open) return true
+  const dirty = workspace.countDirtyOutside(next.root)
+  if (dirty === 0) return true
+  return window.confirm(COPY.unsavedConfirm(dirty))
+}
+
 /**
- * 内核放行一次换根之后的收尾：清空标签（草稿保留）、把切换前就开着的终端标注原目录。
+ * 内核放行一次换根之后的收尾：关掉不在新 Root 之下的标签（草稿保留）、把切换前就开着的
+ * 终端标注原目录；会话驱动的换根再补一条非阻塞提示。
  *
  * 放行之前内核已经过了守卫（见 `installSwitchGuard`），所以这里不再确认。
  *
- * 只处理真正的「换目录」：
- *   - `previous` 为 `null` 是首次解析（刚挂载、`?folder=` 生效），那时没有旧目录，
- *     清标签只会把上次会话留在 `dsv:tabs.v1` 里等着恢复的那一排抹掉；
- *   - `root` 为 `null` 是解析失败，什么都没换成：既不该清标签，也不该给还跑在原地的
- *     终端贴一个「旧目录」标注。
+ * 判据是「标签还在不在新根下」，不是「有没有 previous」：解析失败把 Root 置空、随后又解析到
+ * 另一个目录时，旧标签指向新根之外，留着只会让 Ctrl+S 撞 `outside` 403。
  *
  * @param signal 内核 `folder.onSwitch` 给的切换信息。
  */
 export function applyFolderSwitch(signal: FolderSwitch): void {
-  if (!signal.previous || !signal.root) return
-  // 旧终端不关闭：只在标签上记住它启动时所在的目录
-  terminal.markOriginRoot(signal.previous)
-  workspace.discardAll()
+  const root = signal.root
+  // 暂时没有根（解析失败）：标签指向的目录还在，先别动，等下一次解析出结果
+  if (!root) return
+
+  // 旧终端不关闭：只在标签上记住它启动时所在的目录。经过一次「Root 为 null」之后
+  // `previous` 已经丢了，退回上一次见到的非空根
+  const origin = signal.previous ?? lastRoot
+  if (origin && origin !== root) terminal.markOriginRoot(origin)
+  lastRoot = root
+
+  const { closed, dirtyClosed } = workspace.discardOutside(root)
+  if (signal.reason !== 'session' || closed === 0) return
+  // 会话切换没人点过确认框，用一条会自己消失的提示交代清楚
+  workspace.notify(
+    dirtyClosed > 0 ? COPY.switchedWithDirty(root, dirtyClosed) : COPY.switched(root, closed)
+  )
 }
 
 /**
  * 打开一个用户挑的目录作为当前 Folder。
  *
- * 未保存改动由切换前守卫确认，这里不再问第二遍；挑选器取消、守卫里选取消、切换失败时
- * 都保持现状。
+ * 未保存改动由切换前守卫确认，这里不再问第二遍；挑选器取消、守卫里选取消（`vetoed`）、
+ * 切换失败（`failed`）时都保持现状，失败的细节由窗口红条展示。
  */
 export async function openFolderFlow(): Promise<void> {
   // 连点按钮/重复执行命令时不叠出两个系统对话框
@@ -65,25 +100,12 @@ export async function openFolderFlow(): Promise<void> {
     const path = await pickQuietly()
     if (!path) return
 
-    const opened = await folder.openFolder(path)
-    if (opened) return
-    const error = folder.getSnapshot().error
-    // 没有 error 说明是守卫里点了取消（内核不把它当失败）：保持现状，不报错
-    if (error) console.warn(COPY.failed(path), describeFolderReason(error.reason))
+    const outcome = await folder.openFolder(path)
+    if (outcome === 'ok' || outcome === 'vetoed') return
+    console.warn(COPY.failed(path), describeFolderReason(folder.getSnapshot().error?.reason ?? 'unknown'))
   } finally {
     opening = false
   }
-}
-
-/** 有未保存标签就确认一次；返回 false 表示放弃这次换根 */
-function confirmDirtyTabs(): boolean {
-  const dirty = dirtyTabCount()
-  if (dirty === 0) return true
-  return window.confirm(COPY.unsavedConfirm(dirty))
-}
-
-function dirtyTabCount(): number {
-  return workspace.getSnapshot().tabs.filter((tab) => tab.dirty).length
 }
 
 /**

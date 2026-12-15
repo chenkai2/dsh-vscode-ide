@@ -19,6 +19,11 @@ export const COPY = {
   /** 切换前的一次确认：说清楚哪些东西会留下、哪些会真的丢 */
   unsavedConfirm: (count: number) =>
     `有 ${count} 个文件未保存：切换目录会关闭这些标签（未保存内容按草稿保留，超过 512 KB 的不会保留），仍然切换？`,
+  /** 会话驱动换根后的一条非阻塞提示：DSH 那边已经切完，不该用模态去纠结果 */
+  switchedWithDirty: (root: string, count: number) =>
+    `已切换到 ${root}，${count} 个未保存标签已关闭（草稿保留）`,
+  /** 同上，但没有未保存内容：只说明关了几个旧目录的标签 */
+  switched: (root: string, count: number) => `已切换到 ${root}，关闭了 ${count} 个旧目录的标签`,
   /** 挑选器既不返回也不报错（桌面壳窗口被吞）：按「没有选择」收场（秒数由调用方按实际超时传入） */
   pickTimeout: (seconds: number) => `目录选择器 ${seconds} 秒没有返回，已按「没有选择」处理`,
   /** 切换失败（内核拒绝、目录消失等） */
