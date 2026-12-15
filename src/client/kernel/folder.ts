@@ -119,6 +119,12 @@ export function describeFolderReason(reason: string): string {
       return '目录不存在'
     case 'not-a-directory':
       return '不是目录'
+    case 'outside-remote-workspace':
+      return '不在当前远程工作区内：请先新建指向该目录的远程工作区'
+    case 'outside':
+      return '路径越出了当前目录'
+    case 'remote':
+      return '远程连接失败：请检查 SSH 是否可用'
     case 'no-workspace':
       return '当前会话没有工作区：请先在 DSH 里打开一个会话'
     default:
