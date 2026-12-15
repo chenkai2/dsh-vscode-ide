@@ -397,7 +397,7 @@ export function FileTree(props: Props) {
       h('span', null, '资源管理器'),
       h('span', { style: { flex: 1 } }),
       props.cwd && error ? h('span', { title: error, style: { color: '#e06c75' } }, '出错') : null,
-      // 没有 Root 时这个按钮是唯一的出路：空态里的「未检测到工作区」只能靠它打开目录
+      // 没有 Root 时这个按钮是唯一的出路：空态只提「打开一个会话」会把人卡住
       h(
         'button',
         {
@@ -449,7 +449,7 @@ export function FileTree(props: Props) {
           if (props.cwd) openMenu(event, null, props.cwd)
         }
       },
-      props.cwd ? null : h('div', { className: 'dsv-tree-note' }, '未检测到工作区：先在 DSH 里打开一个会话'),
+      props.cwd ? null : h('div', { className: 'dsv-tree-note' }, COPY.emptyState),
       error ? h('div', { className: 'dsv-tree-error' }, error) : null,
       props.cwd ? renderEntries(props.cwd, 0) : null
     ),

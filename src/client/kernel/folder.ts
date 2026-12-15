@@ -30,6 +30,14 @@ export type FolderSwitch = {
   epoch: number
 }
 
+/**
+ * 换根前的否决钩子：返回 false（或抛错）就放弃这次切换。
+ *
+ * 换根会清掉编辑器标签，所以「有未保存改动要不要继续」必须在 `root` 提交**之前**问，
+ * `onSwitch` 太晚了 —— 那时标签已经被清掉。
+ */
+export type SwitchGuard = (next: { root: string | null; previous: string | null }) => boolean | Promise<boolean>
+
 const KEY = 'dsv:folder.v1'
 const SCHEMA_VERSION = 1
 
@@ -47,7 +55,7 @@ function readMemory(): FolderMemory {
     }
     const bySession: Record<string, string> = {}
     for (const [id, value] of Object.entries(parsed.bySession)) {
-      if (typeof value === 'string' && value.startsWith('/')) bySession[id] = value
+      if (typeof value === 'string' && isAbsolutePath(value)) bySession[id] = value
     }
     return { version: SCHEMA_VERSION, bySession }
   } catch {
@@ -88,8 +96,18 @@ function linkFromLocation(): string | null {
   }
 }
 
+/**
+ * 绝对路径判定：POSIX `/x`、盘符 `C:\x` / `C:/x`、UNC `\\server\share\x`。
+ *
+ * 宿主用 node 的 `path.isAbsolute` 复核，这里只需不把合法形态判成相对。只认 `/` 开头
+ * 会让 Windows 上 `C:\Users\x` 被判成相对路径 —— Open Folder 与 `?folder=` 直接不可用，
+ * 记忆里的路径也会在读取时被丢弃。
+ */
 function isAbsolutePath(value: string): boolean {
-  return value.startsWith('/')
+  if (value.startsWith('/')) return true
+  if (/^[A-Za-z]:[\\/]/.test(value)) return true
+  if (/^\\\\[^\\/]+[\\/][^\\/]+/.test(value)) return true
+  return false
 }
 
 /** 失败原因 → 给人看的一句话；认不出的原因原样透出，别让用户看到空文案 */
@@ -134,11 +152,39 @@ let epoch = 0
 
 const listeners = new Set<() => void>()
 const switchListeners = new Set<(signal: FolderSwitch) => void>()
+const guards = new Set<SwitchGuard>()
 
 function emit() {
   for (const listener of listeners) listener()
 }
 
+/**
+ * 决定这次换根是否放行。
+ *
+ * 只在「一个目录换到另一个目录」时问：`previous` 为 null 是首次解析（没有旧目录可丢），
+ * `root` 为 null 是解析失败（没有新目录可切、标签也不动），两者都不涉及清掉正在打开的标签。
+ * 多个守卫按注册顺序执行、全部通过才放行；抛错按否决处理。
+ */
+async function beforeSwitch(next: { root: string | null; previous: string | null }): Promise<boolean> {
+  if (!next.previous || !next.root || next.previous === next.root) return true
+  for (const guard of guards) {
+    try {
+      if (!(await guard(next))) return false
+    } catch (error) {
+      console.warn('[dsh-vscode-ide] folder 换根守卫抛错，按否决处理', error)
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * 落盘一次状态并广播换根。
+ *
+ * 不变量：**任何改变 root 的路径都必须先过 `beforeSwitch`**。订阅者（features）收到信号后会关闭
+ * 全部标签并标注旧终端，那是不可逆的；`resolve()` 与 `openFolder()` 两处调用点已经 await 过守卫，
+ * 新增第三条换根路径时同样要接上，否则未保存的标签会被静默清掉。
+ */
 function commit(next: FolderState) {
   const previous = state
   const switched = previous.root !== next.root
@@ -196,6 +242,17 @@ export const folder = {
     }
   },
 
+  /**
+   * 注册换根前的否决钩子（例如「有未保存改动，仍要切换吗」）。
+   * 多个守卫全部通过才切换；返回的注销函数把它移除。
+   */
+  setBeforeSwitch(guard: SwitchGuard): () => void {
+    guards.add(guard)
+    return () => {
+      guards.delete(guard)
+    }
+  },
+
   /** 记录当前会话并按新会话重读记忆；`?folder=` 只在首次调用时读 */
   attach(sessionId: string | null): void {
     const session = sessionId || null
@@ -227,8 +284,11 @@ export const folder = {
       try {
         const value = await api.roots(candidate.root === null ? { root: null } : { root: candidate.root })
         if (mine !== token) return
-        info = value
         const root = typeof value.cwd === 'string' && value.cwd ? value.cwd : null
+        // 被否决就整次放弃：root/source/error 原样保留，也不降级到下一档（那等于绕过用户）
+        if (!(await beforeSwitch({ root, previous: state.root }))) return
+        if (mine !== token) return
+        info = value
         commit({
           root,
           source: root ? candidate.source : null,
@@ -267,9 +327,13 @@ export const folder = {
         commit({ ...state, error: { root: wanted, reason: 'enoent' }, ready: true })
         return false
       }
+      // 否决时连 error 都不写：用户的选择是「先不换」，不该在界面上变成一次失败
+      if (!(await beforeSwitch({ root, previous: state.root }))) return false
+      if (mine !== token) return false
       info = value
       remember(attached, root)
-      // 手动打开之后，本次链接不再参与优先级，否则刷新会回到链接里的目录
+      // 手动打开后，本次加载内的后续 resolve 不再让链接压过记忆；刷新属于新的加载，
+      // 链接会重新生效（见 GLOSSARY「Link Folder」）
       commit({
         root,
         source: 'remembered',
@@ -286,7 +350,10 @@ export const folder = {
     }
   },
 
-  /** 忘掉某个会话记住的目录；当前打开的目录不因此改变，下次解析才回落 */
+  /**
+   * 忘掉某个会话记住的目录；当前打开的目录不因此改变，下次解析才回落。
+   * 暂无 UI 入口，供后续命令使用（`__dsv` 命令面板接线前不要以为没人调就是死代码）。
+   */
   forget(sessionId?: string): void {
     const id = sessionId ?? attached
     if (!id) return
@@ -297,5 +364,10 @@ export const folder = {
   }
 }
 
-// 所有 api/* 请求默认带上当前 Root；显式给了 `root` 的请求（例如校验候选根）不被覆盖
-setRootProvider(() => state.root)
+/*
+ * 只在 Root 与会话 cwd 不同时才给 api/* 注入 root：宿主收到 root 会多一次 realpath/stat
+ * （远端工作区每个请求多一个 SFTP 往返）。默认场景（用户没换过目录）两者相同，注入就是白花钱；
+ * 会话 cwd 未知（旧宿主）时按「不同」处理，宁可多带也不能让请求落回错的目录。
+ * 显式给了 `root` 的请求（例如校验候选根）不受这里影响。
+ */
+setRootProvider(() => (state.root && state.root !== state.sessionCwd ? state.root : null))

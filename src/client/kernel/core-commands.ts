@@ -13,25 +13,32 @@ import { palette } from './palette'
 import { runProbe } from './probe'
 
 /**
- * 「打开文件夹」的动作由 folder feature 注入。
+ * 「打开文件夹」的动作与标题由 folder feature 注入。
  *
- * 内核不 import feature（见 scripts/check-boundary.mjs），所以命令留在这里、
- * 挑选目录与切换的实现在 features/folder；没被注入时命令存在但点了没反应。
+ * 内核不 import feature（见 scripts/check-boundary.mjs），所以命令留在这里、实现与文案在
+ * features/folder；标题也一起注入，免得同一条命令在内核与 feature 各写一份字面量。
  */
 type OpenFolderAction = () => void | Promise<void>
 
-let openFolderAction: OpenFolderAction | null = null
+type OpenFolderRegistration = { run: OpenFolderAction; title: string }
+
+let openFolder: OpenFolderRegistration | null = null
 
 /**
- * 注入「打开文件夹」的实现。
+ * 注入「打开文件夹」的实现与命令标题。
  *
- * @param action 打开流程；`null` 表示复位。
- * @returns 清理函数：只复位自己注入的那一份，晚注入的实现不会被旧清理函数抹掉。
+ * 命令由 `registerKernelCommands` 按这份注册生成：feature 先挂、命令后注册，所以注入总在
+ * 注册之前；没注入（能力不存在）时不注册命令，不留下一条点了没反应的命令。
+ *
+ * @param action 打开流程。
+ * @param title 命令面板里的名字（取自 features/folder 的文案表）。
+ * @returns 清理函数：只清掉自己注入的那一份，晚注入的实现不会被旧清理函数抹掉。
  */
-export function setOpenFolderAction(action: OpenFolderAction | null): () => void {
-  openFolderAction = action
+export function setOpenFolderAction(action: OpenFolderAction, title: string): () => void {
+  const registration: OpenFolderRegistration = { run: action, title }
+  openFolder = registration
   return () => {
-    if (openFolderAction === action) openFolderAction = null
+    if (openFolder === registration) openFolder = null
   }
 }
 
@@ -77,12 +84,6 @@ export function registerKernelCommands(): () => void {
       }
     }),
     registerCommand({
-      id: 'workbench.openFolder',
-      title: '打开文件夹…',
-      category: '工作台',
-      run: () => openFolderAction?.()
-    }),
-    registerCommand({
       id: 'workbench.probe',
       title: '运行环境探针并存盘',
       category: '工作台',
@@ -92,6 +93,19 @@ export function registerKernelCommands(): () => void {
       }
     })
   ]
+
+  // 命令面板里的「打开文件夹」：标题与动作都来自 features/folder 的注入
+  if (openFolder) {
+    const registration = openFolder
+    disposers.push(
+      registerCommand({
+        id: 'workbench.openFolder',
+        title: registration.title,
+        category: '工作台',
+        run: () => registration.run()
+      })
+    )
+  }
 
   return () => {
     for (const dispose of disposers) dispose()
