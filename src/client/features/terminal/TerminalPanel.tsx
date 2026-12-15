@@ -203,6 +203,17 @@ export function TerminalPanel({ ctx }: { ctx?: { remote?: boolean; cwd?: string 
             },
             h('span', { className: 'dsv-term-tab-name' }, session.label),
             session.kind === 'ssh' ? h('span', { className: 'dsv-term-tab-remote' }, '远程') : null,
+            // 切换 Folder 后旧会话不关闭：把它的原目录挂在标签上，免得以为它跟着新目录走了
+            session.originRoot
+              ? h(
+                  'span',
+                  {
+                    className: 'dsv-term-tab-root',
+                    title: `此终端启动于 ${session.originRoot}（切换目录不改已在跑的会话）`
+                  },
+                  `· ${session.originRoot}`
+                )
+              : null,
             h(
               'button',
               {

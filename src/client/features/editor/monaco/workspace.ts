@@ -164,6 +164,8 @@ const TABS_KEY = 'dsv:tabs.v1'
 
 let tabs: WorkspaceTab[] = []
 let cursor = { line: 1, column: 1 }
+/** 标签被整体倒掉时自增：正在跑的 restoreTabs 据此停手 */
+let restoreToken = 0
 
 /** 把当前编辑器状态同步到内核状态栏 */
 function pushStatus() {
@@ -310,10 +312,64 @@ function cancelDraftTimer(key: string) {
 /** 标签关掉后把按 key 记的辅助状态一起清掉，别留给同一个文件的下一次打开 */
 function forgetKey(key: string) {
   removeDraft(key)
+  forgetKeyKeepDraft(key)
+}
+
+/**
+ * 与 `forgetKey` 相同，但保留草稿：草稿按绝对路径存（`dsv:drafts.v1`），
+ * 切换 Folder 后重新打开同一个目录还能接回来。
+ */
+function forgetKeyKeepDraft(key: string) {
   cancelDraftTimer(key)
   retryAfter.delete(key)
   probeFailures.delete(key)
   oversizeSeen.delete(key)
+}
+
+/**
+ * 倒掉全部标签并回收模型。
+ *
+ * `keepDrafts` 时把防抖窗口里还没落盘的草稿先补写一次，再按 `forgetKeyKeepDraft` 收尾，
+ * 这样「切换目录」不会顺手把草稿清掉。
+ */
+function dropAllTabs(options: { keepDrafts?: boolean } = {}) {
+  // 所有模型都会被销毁，分屏不能继续握着其中任何一个
+  if (secondary) detachSecondaryModel(secondary.key)
+
+  for (const tab of tabs) {
+    const model = models.get(tab.key)
+    if (options.keepDrafts && model && tab.dirty) {
+      const base = baseInfo.get(tab.key)
+      cancelDraftTimer(tab.key)
+      putDraft(tab.key, { text: model.getValue(), at: Date.now(), size: base?.size ?? 0, mtimeMs: base?.mtimeMs ?? 0 })
+    }
+    try {
+      model?.dispose()
+    } catch {
+      /* ignore */
+    }
+    const pair = diffModels.get(tab.key)
+    if (pair) {
+      try {
+        pair.original?.dispose()
+        pair.modified?.dispose()
+      } catch {
+        /* ignore */
+      }
+      diffModels.delete(tab.key)
+    }
+    models.delete(tab.key)
+    savedVersion.delete(tab.key)
+    baseInfo.delete(tab.key)
+    if (options.keepDrafts) forgetKeyKeepDraft(tab.key)
+    else forgetKey(tab.key)
+  }
+  // 正在跑的 restoreTabs 见到令牌变化就停手：否则旧目录的标签会在清空之后又冒出来
+  restoreToken += 1
+  tabs = []
+  active = null
+  syncEditor()
+  publish()
 }
 
 /** 打开文件时把上次没保存的草稿接回来 */
@@ -1294,7 +1350,7 @@ export const workspace = {
   },
 
   /** 从文件树打开一个文件 */
-  async openEntry(entry: Entry, options: { preview?: boolean } = {}) {
+  async openEntry(entry: Entry, options: { preview?: boolean; cancelled?: () => boolean } = {}) {
     layout.open()
     const key = keyOf(entry.path)
     if (models.has(key)) {
@@ -1357,6 +1413,9 @@ export const workspace = {
           return
         }
       }
+
+      // 读盘/Monaco 就绪期间 Folder 可能已经换了：那次打开作废，别把旧目录的文件塞进标签栏
+      if (options.cancelled?.()) return
 
       const path = file.path
       const modelKey = keyOf(path)
@@ -1433,12 +1492,17 @@ export const workspace = {
     }
     if (!saved || saved.v !== 1 || !Array.isArray(saved.tabs)) return
 
+    const mine = restoreToken
     for (const item of saved.tabs.slice(0, 10)) {
       if (!item || typeof item.path !== 'string') continue
       const name = typeof item.name === 'string' ? item.name : item.path.split(/[\\/]/).pop() ?? item.path
-      await workspace.openEntry({ path: item.path, name, dir: false, size: 0, mtimeMs: 0 })
+      if (mine !== restoreToken) return
+      await workspace.openEntry({ path: item.path, name, dir: false, size: 0, mtimeMs: 0 }, { cancelled: () => mine !== restoreToken })
+      // 恢复途中 Folder 换了（或被整体倒掉）：旧目录的标签不该继续往里塞
+      if (mine !== restoreToken) return
     }
 
+    if (mine !== restoreToken) return
     if (typeof saved.active === 'string') {
       const key = keyOf(saved.active)
       if (models.has(key)) {
@@ -1670,35 +1734,19 @@ export const workspace = {
     if (tabs.length === 0) return
     const dirty = tabs.filter((tab) => tab.dirty)
     if (dirty.length > 0 && !window.confirm(`${dirty.length} 个文件有未保存的修改，确定全部关闭？`)) return
+    dropAllTabs()
+  },
 
-    // 所有模型都会被销毁，分屏不能继续握着其中任何一个
-    if (secondary) detachSecondaryModel(secondary.key)
-
-    for (const tab of tabs) {
-      try {
-        models.get(tab.key)?.dispose()
-      } catch {
-        /* ignore */
-      }
-      const pair = diffModels.get(tab.key)
-      if (pair) {
-        try {
-          pair.original?.dispose()
-          pair.modified?.dispose()
-        } catch {
-          /* ignore */
-        }
-        diffModels.delete(tab.key)
-      }
-      models.delete(tab.key)
-      savedVersion.delete(tab.key)
-      baseInfo.delete(tab.key)
-      forgetKey(tab.key)
-    }
-    tabs = []
-    active = null
-    syncEditor()
-    publish()
+  /**
+   * 丢弃全部标签但不弹确认，且保留草稿（`dsv:drafts.v1` 不清）。
+   *
+   * 给「切换 Folder」用：未保存改动已经在打开流程里确认过，而且草稿按绝对路径存，
+   * 回到旧目录时还能接回来。
+   */
+  discardAll() {
+    // 即使此刻没有标签也要走一遍：正在跑的 restoreTabs 靠令牌停手，
+    // 否则旧目录的文件会在清空之后继续被塞回来
+    dropAllTabs({ keepDrafts: true })
   },
 
   /** 按绝对路径打开（快速打开用） */

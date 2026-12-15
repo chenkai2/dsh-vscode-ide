@@ -7,6 +7,7 @@ import { customIcons } from '../../kernel/custom-icons'
 import { registry, type WorkbenchContext } from '../../kernel/registry'
 import { api, type Entry } from '../../kernel/transport'
 import { workspace } from '../editor/monaco/workspace'
+import { installFolderFeature } from '../folder/register'
 import { CSS } from './styles'
 import { FileTree } from './FileTree'
 import { loadIcons } from './icons'
@@ -33,6 +34,9 @@ export function registerExplorerFeature(): () => void {
 
   const disposers = [
     registry.addStyles(CSS),
+    // 「打开文件夹」= 这里的标题栏按钮 + 命令面板的 workbench.openFolder，动作与切换收尾同一份。
+    // 接线跟着资源管理器挂：工作台入口只按 feature 注册，没有单独的「文件夹」入口位置。
+    installFolderFeature(),
     registry.registerView({
       apiVersion: 1,
       id: 'explorer',

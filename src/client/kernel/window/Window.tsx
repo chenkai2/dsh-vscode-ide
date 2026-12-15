@@ -10,12 +10,13 @@ import * as React from 'react'
 
 import { h } from '../../h'
 import { WINDOW_TITLE } from '../brand'
+import { describeFolderReason, folder } from '../folder'
 import { layout, MIN_H, MIN_W, SAFE_TOP, type Rect } from '../layout'
 import { palette } from '../palette'
 import { ErrorBoundary } from '../ErrorBoundary'
 import { prefs } from '../prefs'
 import { statusInfo } from '../status'
-import { api, health } from '../transport'
+import { health } from '../transport'
 import { registry, type WorkbenchContext } from '../registry'
 import { Palette } from '../ui/Palette'
 import { SidebarHost } from './SidebarHost'
@@ -54,16 +55,31 @@ function applyGesture(mode: Mode, rect: Rect, dx: number, dy: number): Rect {
 
 export function WorkbenchWindow({ sessionId }: { sessionId: string }) {
   const state = React.useSyncExternalStore(layout.subscribe, layout.getSnapshot)
+  const folderState = React.useSyncExternalStore(folder.subscribe, folder.getSnapshot)
   const document = React.useSyncExternalStore(registry.subscribeDocument, registry.getDocumentState)
   React.useSyncExternalStore(registry.subscribeViews, registry.getViewVersion)
   React.useSyncExternalStore(registry.subscribeStatus, registry.getStatusVersion)
 
   const status = React.useSyncExternalStore(statusInfo.subscribe, statusInfo.getSnapshot)
   const [viewport, setViewport] = React.useState({ w: window.innerWidth, h: window.innerHeight })
-  const [cwd, setCwd] = React.useState<string | null>(null)
-  const [cwdError, setCwdError] = React.useState<string | null>(null)
-  const [remote, setRemote] = React.useState(false)
   const [host, setHost] = React.useState<'unknown' | 'ok' | 'fail'>('unknown')
+  /** 被用户点掉的红条（按错误内容区分：换了一个坏根应当重新出现） */
+  const [dismissedAlert, setDismissedAlert] = React.useState<string | null>(null)
+
+  const cwd = folderState.root
+  // 没有 Root 时不要沿用上一次的远程标记（那不是当前目录的属性）
+  const remote = cwd ? folder.getInfo()?.remote === true : false
+  const folderError = folderState.error
+  const errorText = folderError
+    ? folderError.root
+      ? `${folderError.root} 打不开：${describeFolderReason(folderError.reason)}`
+      : describeFolderReason(folderError.reason)
+    : null
+  // 没有 Root 时把失败原因交给 feature（旧语义：cwdError 只在没根时有值）
+  const cwdError = cwd ? null : errorText
+  // 红条只报"某个具体路径打不开"；整会话没有工作区由状态栏/空态表达，不弹红条
+  const alertKey = folderError ? `${folderError.root}|${folderError.reason}` : null
+  const showAlert = Boolean(folderError?.root) && alertKey !== dismissedAlert
 
   React.useEffect(() => {
     const onResize = () => {
@@ -77,22 +93,7 @@ export function WorkbenchWindow({ sessionId }: { sessionId: string }) {
   const retryRef = React.useRef(0)
 
   const loadRoot = React.useCallback(async () => {
-    try {
-      const info = await api.roots()
-      setCwd(info.cwd)
-      setRemote(info.remote === true)
-      setCwdError(null)
-      retryRef.current = 0
-    } catch (cause) {
-      const error = cause as Error & { code?: string }
-      setCwd(null)
-      setCwdError(error.message)
-      // 刚启动时宿主可能还没加载好这个会话：短暂重试几次，别让用户去点会话
-      if (error.code === 'no-workspace' && retryRef.current < 6) {
-        retryRef.current += 1
-        window.setTimeout(() => void loadRoot(), 1200)
-      }
-    }
+    await folder.resolve()
   }, [])
 
   React.useEffect(() => {
@@ -100,6 +101,28 @@ export function WorkbenchWindow({ sessionId }: { sessionId: string }) {
     void loadRoot()
   }, [loadRoot, sessionId, state.open])
 
+  // 错误消失后重新武装红条：同一个坏根以后再次失败还要能提示
+  React.useEffect(() => {
+    if (!folderError) setDismissedAlert(null)
+  }, [folderError])
+
+  // 刚启动时宿主可能还没加载好这个会话：只在没有链接根、也没有记住的目录时短暂重试，
+  // 用户明确指定过的根失败要立刻报出来，不要靠重试掩盖
+  React.useEffect(() => {
+    if (!state.open || !folderState.ready) return
+    if (folderState.root || folderState.linkRoot) {
+      retryRef.current = 0
+      return
+    }
+    if (folderState.error?.reason !== 'no-workspace') {
+      retryRef.current = 0
+      return
+    }
+    if (retryRef.current >= 6) return
+    retryRef.current += 1
+    const timer = window.setTimeout(() => void folder.resolve(), 1200)
+    return () => window.clearTimeout(timer)
+  }, [state.open, folderState.ready, folderState.root, folderState.linkRoot, folderState.error])
 
   // 从速览回来：窗口重新可见后让编辑器恢复布局与焦点
   React.useEffect(() => {
@@ -267,6 +290,18 @@ export function WorkbenchWindow({ sessionId }: { sessionId: string }) {
         h('button', { title: '关闭（几何会记住）', onClick: () => layout.close() }, '✕')
       )
     ),
+    showAlert
+      ? h(
+          'div',
+          { className: 'dsv-folder-alert', role: 'alert' },
+          h('span', { className: 'dsv-folder-alert-text', title: errorText ?? undefined }, errorText),
+          h(
+            'button',
+            { className: 'dsv-folder-alert-close', title: '关闭提示', onClick: () => setDismissedAlert(alertKey) },
+            '✕'
+          )
+        )
+      : null,
     h(
       'div',
       { className: 'dsv-body' },

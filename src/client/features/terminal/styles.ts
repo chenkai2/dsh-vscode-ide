@@ -427,6 +427,18 @@ export const CSS = `
   color: #fff;
 }
 
+/* 切换 Folder 后旧终端的原目录标注：路径可能很长，截断显示、完整路径在 title 里 */
+.dsv-term-tab-root {
+  max-width: 160px;
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsv-fg-dim);
+  font-size: 10px;
+  opacity: 0.8;
+}
+
 /* SSH 会话徽标与"远程终端"一次性提示 */
 .dsv-term-tab-remote {
   padding: 0 4px;

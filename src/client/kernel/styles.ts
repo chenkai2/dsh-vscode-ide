@@ -302,6 +302,40 @@ export const CSS = `
 
 .dsv-body { flex: 1; min-height: 0; display: flex; }
 
+/* Root 打不开时的红条：与 .dsv-boundary 同一套配色，横跨窗口标题栏以下 */
+.dsv-folder-alert {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid #e06c75;
+  background: color-mix(in srgb, #e06c75 14%, var(--dsv-panel));
+  color: var(--dsv-fg);
+  font-size: 12px;
+}
+
+.dsv-folder-alert-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsv-folder-alert-close {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--dsv-fg-dim);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 4px;
+  line-height: 1;
+}
+
+.dsv-folder-alert-close:hover { color: #e06c75; }
+
 .dsv-sidebar-resize {
   flex: none;
   position: relative;

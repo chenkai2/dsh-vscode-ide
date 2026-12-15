@@ -7,6 +7,8 @@ import * as React from 'react'
 
 import { h } from '../../h'
 import { api, type Entry } from '../../kernel/transport'
+import { COPY } from '../folder/copy'
+import { openFolderFlow } from '../folder/flow'
 import { FileIcon } from './FileIcon'
 
 type Props = {
@@ -395,6 +397,16 @@ export function FileTree(props: Props) {
       h('span', null, '资源管理器'),
       h('span', { style: { flex: 1 } }),
       props.cwd && error ? h('span', { title: error, style: { color: '#e06c75' } }, '出错') : null,
+      // 没有 Root 时这个按钮是唯一的出路：空态里的「未检测到工作区」只能靠它打开目录
+      h(
+        'button',
+        {
+          className: 'dsv-mini-btn dsv-open-folder',
+          title: COPY.title,
+          onClick: () => void openFolderFlow()
+        },
+        COPY.label
+      ),
       h('button', { className: 'dsv-mini-btn', title: '刷新', onClick: refresh }, '↻')
     ),
     h(
