@@ -2,6 +2,7 @@
 
 import { registry } from '../../kernel/registry'
 import { dshInject, dshService, setDirectoryFlowState } from '../../kernel/dshContext'
+import { pickDirectory } from '../folder/picker'
 import { installRemoteWorkspaceAppearance } from './appearance'
 import { DirectoryFlow, type LocalBrowse } from './DirectoryFlow'
 import { RemoteProbe } from './RemoteProbe'
@@ -51,13 +52,8 @@ export function registerRemoteFeature(): () => void {
     // 每次 inject 都复用同一个适配对象：DirectoryFlow 以它作为探测 effect 的依赖。
     const browseLocal = toLocalBrowse(uiWorkspace)
     const inject = () => ({
-      pick: () => {
-        const desktop = (globalThis as unknown as { __DSH_DIRECTORY_PICKER__?: { pick?: () => Promise<string | null> } })
-          .__DSH_DIRECTORY_PICKER__
-        if (desktop && typeof desktop.pick === 'function') return desktop.pick()
-        if (uiWorkspace && typeof uiWorkspace.pickDirectory === 'function') return uiWorkspace.pickDirectory()
-        return Promise.resolve(null)
-      },
+      // 与「打开文件夹」共用同一套挑选逻辑；这里把自己 inject 到的那份 uiWorkspace 传进去
+      pick: () => pickDirectory(uiWorkspace),
       ...(browseLocal === undefined ? {} : { browseLocal })
     })
 

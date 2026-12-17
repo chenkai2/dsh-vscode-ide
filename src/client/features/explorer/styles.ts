@@ -1,6 +1,17 @@
 /** 资源管理器样式：文件树 / 面板容器。 */
 
 export const CSS = `
+/* 标题栏的「打开文件夹」是文字按钮，.dsv-mini-btn 本身是 20×20 方图标 */
+.dsv-panel-head .dsv-open-folder {
+  width: auto;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 6px;
+  flex: none;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
 .dsv-tree { flex: 1; min-height: 0; overflow: auto; padding-bottom: 8px; }
 
 .dsv-tree-row {

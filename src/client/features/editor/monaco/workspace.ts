@@ -9,8 +9,9 @@
  * 这就是不依赖 dock、也不需要任何补丁的「多标签」实现。
  */
 
+import { folder } from '../../../kernel/folder'
 import { api, type Entry, type ReadResult } from '../../../kernel/transport'
-import { getDraft, putDraft, removeDraft } from '../drafts'
+import { DRAFT_MAX_ENTRY, getDraft, putDraft, removeDraft } from '../drafts'
 import { layout } from '../../../kernel/layout'
 import { statusInfo } from '../../../kernel/status'
 import { problemsStore, type Problem } from '../problems'
@@ -164,6 +165,8 @@ const TABS_KEY = 'dsv:tabs.v1'
 
 let tabs: WorkspaceTab[] = []
 let cursor = { line: 1, column: 1 }
+/** 标签被整体倒掉时自增：正在跑的 restoreTabs 据此停手 */
+let restoreToken = 0
 
 /** 把当前编辑器状态同步到内核状态栏 */
 function pushStatus() {
@@ -310,10 +313,115 @@ function cancelDraftTimer(key: string) {
 /** 标签关掉后把按 key 记的辅助状态一起清掉，别留给同一个文件的下一次打开 */
 function forgetKey(key: string) {
   removeDraft(key)
+  forgetKeyKeepDraft(key)
+}
+
+/**
+ * 与 `forgetKey` 相同，但保留草稿：草稿按绝对路径存（`dsv:drafts.v1`），
+ * 切换 Folder 后重新打开同一个目录还能接回来。
+ */
+function forgetKeyKeepDraft(key: string) {
   cancelDraftTimer(key)
   retryAfter.delete(key)
   probeFailures.delete(key)
   oversizeSeen.delete(key)
+}
+
+/**
+ * 一次「倒标签」的结果。
+ *
+ * `dirtyClosed` 只统计**内容已写进草稿**的未保存标签；`kept` 是「本该关掉、但内容装不进草稿
+ * 所以留在原处」的个数。调用方要靠这两个数如实报告，别把没保存的算成已保留。
+ */
+type DropResult = { closed: number; dirtyClosed: number; kept: number }
+
+/**
+ * 倒掉满足条件的标签并回收模型。
+ *
+ * `keepDrafts` 时把防抖窗口里还没落盘的草稿先补写一次，再按 `forgetKeyKeepDraft` 收尾，
+ * 这样「关闭标签」不会顺手把草稿清掉。
+ */
+function dropTabs(shouldDrop: (tab: WorkspaceTab) => boolean, options: { keepDrafts?: boolean } = {}): DropResult {
+  // 无条件自增：`?folder=` 那次换根常常发生在 restoreTabs 还在读盘时，此时标签栏还是空的，
+  // 「一条都不用关」也要让恢复队列里的旧目录标签作废，否则它们会被继续灌进新 Root。
+  restoreToken += 1
+
+  const dropped = tabs.filter(shouldDrop)
+  if (dropped.length === 0) return { closed: 0, dirtyClosed: 0, kept: 0 }
+
+  let dirtyClosed = 0
+  let kept = 0
+  const dropping = new Set<string>()
+  for (const tab of dropped) {
+    const model = models.get(tab.key)
+    if (options.keepDrafts && tab.dirty && model) {
+      const base = baseInfo.get(tab.key)
+      const stored = putDraft(tab.key, {
+        text: model.getValue(),
+        at: Date.now(),
+        size: base?.size ?? 0,
+        mtimeMs: base?.mtimeMs ?? 0
+      })
+      if (!stored) {
+        // 超过单条预算或存储写不进去：这份内容没有第二处副本，标签留在原处
+        kept += 1
+        continue
+      }
+      dirtyClosed += 1
+    }
+    dropping.add(tab.key)
+  }
+
+  // 分屏不能继续握着要销毁的模型（没被关掉的那栏不动）
+  if (secondary && dropping.has(secondary.key)) detachSecondaryModel(secondary.key)
+
+  for (const key of dropping) {
+    try {
+      models.get(key)?.dispose()
+    } catch {
+      /* ignore */
+    }
+    const pair = diffModels.get(key)
+    if (pair) {
+      try {
+        pair.original?.dispose()
+        pair.modified?.dispose()
+      } catch {
+        /* ignore */
+      }
+      diffModels.delete(key)
+    }
+    models.delete(key)
+    savedVersion.delete(key)
+    baseInfo.delete(key)
+    if (options.keepDrafts) forgetKeyKeepDraft(key)
+    else forgetKey(key)
+  }
+
+  tabs = tabs.filter((tab) => !dropping.has(tab.key))
+  active = active && !dropping.has(active) ? active : (tabs[tabs.length - 1]?.key ?? null)
+  syncEditor()
+  publish()
+  return { closed: dropping.size, dirtyClosed, kept }
+}
+
+/** 路径归一：分隔符统一成 `/`、去掉尾部分隔符（Windows 与 Unix 写法才比得动） */
+function normalizePathKey(path: string): string {
+  return path.replace(/\\/g, '/').replace(/\/+$/, '')
+}
+
+/**
+ * 标签是否落在 `rootKey` 之下。
+ *
+ * @param key 标签 key（小写绝对路径，见 `keyOf`）。
+ * @param rootKey 当前 Root 的 key（同样是小写绝对路径）。
+ */
+function isUnderRoot(key: string, rootKey: string): boolean {
+  const base = normalizePathKey(rootKey)
+  // 根就是 `/` 或 `C:/`：所有绝对路径都在它下面
+  if (!base) return true
+  const target = normalizePathKey(key)
+  return target === base || target.startsWith(`${base}/`)
 }
 
 /** 打开文件时把上次没保存的草稿接回来 */
@@ -1294,7 +1402,7 @@ export const workspace = {
   },
 
   /** 从文件树打开一个文件 */
-  async openEntry(entry: Entry, options: { preview?: boolean } = {}) {
+  async openEntry(entry: Entry, options: { preview?: boolean; cancelled?: () => boolean } = {}) {
     layout.open()
     const key = keyOf(entry.path)
     if (models.has(key)) {
@@ -1357,6 +1465,9 @@ export const workspace = {
           return
         }
       }
+
+      // 读盘/Monaco 就绪期间 Folder 可能已经换了：那次打开作废，别把旧目录的文件塞进标签栏
+      if (options.cancelled?.()) return
 
       const path = file.path
       const modelKey = keyOf(path)
@@ -1433,12 +1544,21 @@ export const workspace = {
     }
     if (!saved || saved.v !== 1 || !Array.isArray(saved.tabs)) return
 
+    const mine = restoreToken
     for (const item of saved.tabs.slice(0, 10)) {
       if (!item || typeof item.path !== 'string') continue
       const name = typeof item.name === 'string' ? item.name : item.path.split(/[\\/]/).pop() ?? item.path
-      await workspace.openEntry({ path: item.path, name, dir: false, size: 0, mtimeMs: 0 })
+      if (mine !== restoreToken) return
+      // 恢复期间 Root 可能已经换成别的目录（例如 `?folder=` 异步解析完）：旧目录的文件不恢复，
+      // 否则它们会在新根下每次保存/读盘都 403（`outside`）
+      const root = folder.getSnapshot().root
+      if (root && !isUnderRoot(keyOf(item.path), keyOf(root))) continue
+      await workspace.openEntry({ path: item.path, name, dir: false, size: 0, mtimeMs: 0 }, { cancelled: () => mine !== restoreToken })
+      // 恢复途中 Folder 换了（或被整体倒掉）：旧目录的标签不该继续往里塞
+      if (mine !== restoreToken) return
     }
 
+    if (mine !== restoreToken) return
     if (typeof saved.active === 'string') {
       const key = keyOf(saved.active)
       if (models.has(key)) {
@@ -1670,35 +1790,66 @@ export const workspace = {
     if (tabs.length === 0) return
     const dirty = tabs.filter((tab) => tab.dirty)
     if (dirty.length > 0 && !window.confirm(`${dirty.length} 个文件有未保存的修改，确定全部关闭？`)) return
+    dropTabs(() => true)
+  },
 
-    // 所有模型都会被销毁，分屏不能继续握着其中任何一个
-    if (secondary) detachSecondaryModel(secondary.key)
-
+  /**
+   * 新 Root 之外还有几个标签、其中几个有未保存改动（只数不关）。
+   *
+   * 给「切换 Folder」的守卫用：它据此决定要不要先问一次、以及确认框里报哪几个数字。
+   * 判据与 `discardOutside` 完全一致，所以「问不问」和「会不会真关掉东西」不会打架。
+   *
+   * 内容装不进草稿的标签（见 `dropTabs` 的 `kept`）不算进 `outside`/`dirty`：它们**不会**被关掉，
+   * 算进来只会让确认框多报一个数字，并让用户每次换根都被问一件已经处理不了的事。
+   *
+   * @param root 新 Root 的绝对路径。
+   * @returns `outside` 会被关掉的标签数，`dirty` 其中内容未保存的个数，`kept` 会留在原处的个数。
+   */
+  countOutside(root: string): { outside: number; dirty: number; kept: number } {
+    const base = keyOf(root)
+    let outside = 0
+    let dirty = 0
+    let kept = 0
     for (const tab of tabs) {
-      try {
-        models.get(tab.key)?.dispose()
-      } catch {
-        /* ignore */
+      if (isUnderRoot(tab.key, base)) continue
+      // 与 putDraft 的拒收条件对齐：单条超限的脏标签关不掉，留着是唯一副本
+      const model = models.get(tab.key)
+      if (tab.dirty && model && model.getValue().length > DRAFT_MAX_ENTRY) {
+        kept += 1
+        continue
       }
-      const pair = diffModels.get(tab.key)
-      if (pair) {
-        try {
-          pair.original?.dispose()
-          pair.modified?.dispose()
-        } catch {
-          /* ignore */
-        }
-        diffModels.delete(tab.key)
-      }
-      models.delete(tab.key)
-      savedVersion.delete(tab.key)
-      baseInfo.delete(tab.key)
-      forgetKey(tab.key)
+      outside += 1
+      if (tab.dirty) dirty += 1
     }
-    tabs = []
-    active = null
-    syncEditor()
-    publish()
+    return { outside, dirty, kept }
+  },
+
+  /**
+   * 关掉不在 `root` 之下的标签（草稿保留）。
+   *
+   * 给「切换 Folder」用：新根之外的标签在新根下必然读不到也存不了（`resolveInside` 会拒），
+   * 留在标签栏只会误导；新根之内的标签不动 —— 换到子目录/父目录时它们照样能用。
+   * 草稿按绝对路径存（`dsv:drafts.v1`），回到旧目录还能接回来。
+   *
+   * 内容装不进草稿（单条超过 512 KB、配额写满）的标签**不关**：那是这份内容唯一的副本。
+   *
+   * @param root 新 Root 的绝对路径。
+   * @returns `closed` 关掉的标签数、`dirtyClosed` 其中未保存的个数、`kept` 因草稿写不进而留下的个数。
+   */
+  discardOutside(root: string): { closed: number; dirtyClosed: number; kept: number } {
+    const base = keyOf(root)
+    return dropTabs((tab) => !isUnderRoot(tab.key, base), { keepDrafts: true })
+  },
+
+  /**
+   * 顶一条临时提示（几秒后自己消失）。
+   *
+   * 给别的 feature 用：它们没法直接写编辑器提示条，又不该为此弹模态。
+   *
+   * @param text 给用户看的一句话。
+   */
+  notify(text: string) {
+    setNotice(text, 'user')
   },
 
   /** 按绝对路径打开（快速打开用） */

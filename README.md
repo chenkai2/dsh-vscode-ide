@@ -32,7 +32,7 @@ The trade-off: **keep the editing feel (Monaco), drop the weight (extension host
 
 - **Floating workbench** — drag, 8-way resize, maximize with a 44px top safety strip (so you can always reach DSH's own window buttons), geometry remembered
 - **Peek mode** — `Ctrl+Alt+Q` hides the workbench so you can read the conversation, press again to return with editor state, scroll position and cursor intact; a draggable floating button does the same with the mouse
-- **File explorer** — follows the active session's cwd, lazy directory loading; **remote workspaces go through SFTP**
+- **File explorer** — follows the current folder (Root), lazy directory loading; **remote workspaces go through SFTP**
   automatically. Right-click for new file/folder, rename, delete, copy path and “reveal in file manager”; drag rows
   onto folders (or the empty area for the workspace root) to move them, with edge auto-scroll and a live drop hint;
   `↑`/`↓`/`Enter`/`F2`/`Delete` drive it from the keyboard
@@ -130,6 +130,12 @@ Removing the plugin keeps its `localStorage` data (window geometry, theme, tabs)
 - Title bar: `⌕` quick open, `>` command palette, `↻` refresh workspace, `–` minimize to the conversation
   (same as `Ctrl+Alt+Q`), `⤢` maximize, `✕` close
 - Settings live in **DSH Settings → Code Space**
+- **Open a folder**: append `?folder=/absolute/path` to the page URL to open that folder right away; the explorer
+  title bar and the command palette also have **Open Folder**, which goes through DSH's directory picker (a system
+  dialog on the desktop). The URL argument applies to this load only and is not remembered; a folder opened by hand
+  is remembered per session. Otherwise the workbench reopens the last folder you chose, and finally the session
+  workspace. A path that cannot be opened (missing, not a directory, no permission) shows a banner and falls back to
+  the next source.
 
 Console helpers:
 
@@ -174,7 +180,9 @@ Contributions carrying an unknown `apiVersion` are ignored with a warning instea
 The plugin can read and write files on your machine, therefore:
 
 - HTTP routes accept loopback + same-origin requests only
-- Workspace paths are `realpath`-checked and must stay inside the session workspace
+- Paths are `realpath`-checked and must stay inside the current Root. A request may name its own `root` (absolute,
+  existing directory) instead of the session workspace; there is no path whitelist — see
+  [ADR-0001](docs/adr/0001-client-supplied-root.md)
 - 2 MiB read limit; writes go through temp-file + rename
 - Remote workspaces: file access goes over SFTP and is mapped inside the workspace's remote root
 - **Theme / icon import** is the single exception: it reads exactly the JSON path you type (plus the SVGs referenced from that JSON's directory) and never writes anything back

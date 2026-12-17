@@ -19,6 +19,17 @@ export type Entry = {
 
 export type Listing = { path: string; entries: Entry[] }
 
+/** `api/roots` 的返回：请求根生效时 `cwd` 是请求根，否则回落到会话 cwd */
+export type RootInfo = {
+  cwd: string
+  /** 这次 cwd 是请求带来的还是会话回落（宿主旧版没有该字段） */
+  source?: 'request' | 'session'
+  /** 会话自带的工作区；请求根生效时它与会话 cwd 不同 */
+  sessionCwd?: string | null
+  remote?: boolean
+  remoteRoot?: string | null
+}
+
 export type ReadResult = {
   path: string
   size: number
@@ -41,28 +52,44 @@ export function getSessionId() {
   return sessionId
 }
 
-type ApiError = Error & { code?: string }
+type ApiError = Error & { code?: string; reason?: string }
+
+/**
+ * 当前 Root 由 folder store 注入（不直接 import，避免 transport ↔ folder 循环依赖）。
+ * 所有请求默认带上它；payload 显式给了 `root`（含 null）时不覆盖。
+ */
+let rootProvider: () => string | null = () => null
+
+export function setRootProvider(provider: (() => string | null) | null) {
+  rootProvider = provider ?? (() => null)
+}
 
 export async function call<T>(method: string, body: Record<string, unknown> = {}): Promise<T> {
+  const payload: Record<string, unknown> = { sessionId, ...body }
+  if (payload.root === undefined) {
+    const root = rootProvider()
+    if (root) payload.root = root
+  }
   const response = await fetch(`${BASE}/api/${method}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId, ...body })
+    body: JSON.stringify(payload)
   })
 
-  let payload: { ok?: boolean; value?: unknown; error?: { code?: string; message?: string } } | null = null
+  let reply: { ok?: boolean; value?: unknown; error?: { code?: string; message?: string; reason?: string } } | null = null
   try {
-    payload = await response.json()
+    reply = await response.json()
   } catch {
     /* 非 JSON 响应（例如 404 页面），下面统一报错 */
   }
 
-  if (!response.ok || !payload || payload.ok !== true) {
-    const error = new Error(payload?.error?.message || `HTTP ${response.status}`) as ApiError
-    error.code = payload?.error?.code
+  if (!response.ok || !reply || reply.ok !== true) {
+    const error = new Error(reply?.error?.message || `HTTP ${response.status}`) as ApiError
+    error.code = reply?.error?.code
+    error.reason = reply?.error?.reason
     throw error
   }
-  return payload.value as T
+  return reply.value as T
 }
 
 /** GET 健康检查：不走 session，用来判断宿主半边是否挂上 */
@@ -80,7 +107,8 @@ export async function health(timeoutMs = 4000) {
 
 export const api = {
   info: () => call<{ name: string; version: string; cwd: string | null }>('info'),
-  roots: () => call<{ cwd: string; remote?: boolean; remoteRoot?: string | null }>('roots'),
+  /** 不传 `root` 用当前 Root；`{ root: null }` 明确要求回落到会话 cwd */
+  roots: (options: { root?: string | null } = {}) => call<RootInfo>('roots', options),
   list: (path: string) => call<Listing>('list', { path }),
   read: (path: string) => call<ReadResult>('read', { path }),
   createEntry: (path: string, dir: boolean) => call<{ path: string; dir: boolean }>('fs/create', { path, dir }),

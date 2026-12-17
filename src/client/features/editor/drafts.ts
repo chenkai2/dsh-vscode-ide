@@ -9,7 +9,8 @@
  */
 
 const KEY = 'dsv:drafts.v1'
-const MAX_ENTRY = 512 * 1024
+/** 单条草稿的上限；超过它的内容 putDraft 会拒收（调用方据此不关标签） */
+export const DRAFT_MAX_ENTRY = 512 * 1024
 const MAX_TOTAL = 4 * 1024 * 1024
 
 export type Draft = {
@@ -34,11 +35,14 @@ function read(): Store {
   }
 }
 
-function write(store: Store) {
+/** 写入整份草稿表；配额满/存储不可用时返回 false（调用方据此决定能不能丢内容） */
+function write(store: Store): boolean {
   try {
     localStorage.setItem(KEY, JSON.stringify(store))
+    return true
   } catch {
-    /* 配额满了就放弃这一条，不影响编辑 */
+    // 配额满了：这条草稿没落盘，调用方不能当成「已保留」
+    return false
   }
 }
 
@@ -59,11 +63,19 @@ export function getDraft(key: string): Draft | undefined {
   return read()[key]
 }
 
-export function putDraft(key: string, draft: Draft) {
-  if (draft.text.length > MAX_ENTRY) return
+/**
+ * 存一条草稿。
+ *
+ * @param key 文件 key（小写绝对路径，见 workspace 的 `keyOf`）。
+ * @param draft 内容与它基于的磁盘版本。
+ * @returns 是否真的落盘：单条超过 512 KB 或存储写入失败时为 false，
+ *   调用方（关闭标签/切换 Root）据此决定不能丢这份内容。
+ */
+export function putDraft(key: string, draft: Draft): boolean {
+  if (draft.text.length > DRAFT_MAX_ENTRY) return false
   const store = read()
   store[key] = draft
-  write(trim(store))
+  return write(trim(store))
 }
 
 export function removeDraft(key: string) {

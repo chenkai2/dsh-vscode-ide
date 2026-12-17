@@ -18,6 +18,11 @@ export type TermSession = {
   /** ssh = 真 PTY 的远程终端；local = 本地 PowerShell 命令控制台 */
   kind: TermKind
   message?: string
+  /**
+   * 会话启动时所在的 Code Space Root。
+   * 切换 Folder 后会话不关闭，标签上用它与新 Root 区分（见 features/folder）。
+   */
+  originRoot?: string
 }
 
 export type TerminalState = {
@@ -109,6 +114,24 @@ export const terminal = {
     publish({ sessions: state.sessions.map((session) => (session.id === id ? { ...session, label: clean } : session)) })
   },
 
+  /**
+   * 给「切换 Folder 之前就已经存在」的终端标注它原来的目录。
+   *
+   * 已有标注的不覆盖：那个标注记的是更早一次切换前的目录，仍然是对的。
+   *
+   * @param root 切换前的 Root；空值什么都不做。
+   */
+  markOriginRoot(root: string) {
+    if (!root) return
+    let changed = false
+    const sessions = state.sessions.map((session) => {
+      if (session.originRoot) return session
+      changed = true
+      return { ...session, originRoot: root }
+    })
+    if (changed) publish({ sessions })
+  },
+
   setActive(id: string) {
     publish({ activeId: id })
   },
@@ -127,7 +150,10 @@ export const terminal = {
       const session = await api.termOpen(100, 28, ssh)
       publish({
         sessions: state.sessions.map((item) =>
-          item.id === placeholder.id ? { id: session.id, label: session.label, status: 'ready', kind: 'ssh' } : item
+          item.id === placeholder.id
+            ? // 展开而不是重写：连接期间攒下的 originRoot 等标注字段要跟着走
+              { ...item, id: session.id, label: session.label, status: 'ready' }
+            : item
         ),
         activeId: session.id
       })
@@ -157,7 +183,7 @@ export const terminal = {
       const session = await api.localOpen()
       publish({
         sessions: state.sessions.map((item) =>
-          item.id === placeholder.id ? { id: session.id, label: session.label, status: 'ready', kind: 'local' } : item
+          item.id === placeholder.id ? { ...item, id: session.id, label: session.label, status: 'ready' } : item
         ),
         activeId: session.id
       })

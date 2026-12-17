@@ -18,8 +18,10 @@ import { ErrorBoundary } from './kernel/ErrorBoundary'
 import { api } from './kernel/transport'
 import { registerCommand, listCommands, runCommand } from './kernel/commands'
 import { registerKernelCommands } from './kernel/core-commands'
+import { folder } from './kernel/folder'
 import { layout } from './kernel/layout'
 import { publicApi, registry } from './kernel/registry'
+import { sessionStore } from './kernel/session'
 import { setDshContext } from './kernel/dshContext'
 import { runProbe } from './kernel/probe'
 import { registerEditorFeature } from './features/editor/register'
@@ -143,9 +145,11 @@ function applyUnsafe(ctx: AnyCtx) {
   }
 
   const disposeCommands = registerKernelCommands()
+  const disposeFolder = wireFolder()
 
   ctx.effect?.(() => () => {
     disposeCommands()
+    disposeFolder()
     for (const dispose of disposeFeatures) {
       try {
         dispose()
@@ -169,6 +173,21 @@ function applyUnsafe(ctx: AnyCtx) {
   registerSlots(ctx)
 
   console.log(`[${BUNDLE_ID}] v${service.version} 已挂载（__dsv.probe() 可做环境探针，Ctrl+Alt+I 开关）`)
+}
+
+/**
+ * Root 的会话绑定：`?folder=` 只在首次挂载时读，之后每次会话切换重新按优先级解析。
+ * 链接带目录时直接开窗 —— 打开链接的人要看的就是那个目录。
+ */
+function wireFolder(): () => void {
+  folder.attach(sessionStore.getSnapshot() || null)
+  if (folder.getSnapshot().linkRoot) layout.open()
+  void folder.resolve()
+
+  return sessionStore.subscribe(() => {
+    folder.attach(sessionStore.getSnapshot() || null)
+    void folder.resolve()
+  })
 }
 
 function registerLocale(ctx: AnyCtx) {

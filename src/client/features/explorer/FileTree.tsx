@@ -7,6 +7,8 @@ import * as React from 'react'
 
 import { h } from '../../h'
 import { api, type Entry } from '../../kernel/transport'
+import { COPY } from '../folder/copy'
+import { openFolderFlow } from '../folder/flow'
 import { FileIcon } from './FileIcon'
 
 type Props = {
@@ -395,6 +397,16 @@ export function FileTree(props: Props) {
       h('span', null, '资源管理器'),
       h('span', { style: { flex: 1 } }),
       props.cwd && error ? h('span', { title: error, style: { color: '#e06c75' } }, '出错') : null,
+      // 没有 Root 时这个按钮是唯一的出路：空态只提「打开一个会话」会把人卡住
+      h(
+        'button',
+        {
+          className: 'dsv-mini-btn dsv-open-folder',
+          title: COPY.title,
+          onClick: () => void openFolderFlow()
+        },
+        COPY.label
+      ),
       h('button', { className: 'dsv-mini-btn', title: '刷新', onClick: refresh }, '↻')
     ),
     h(
@@ -437,7 +449,7 @@ export function FileTree(props: Props) {
           if (props.cwd) openMenu(event, null, props.cwd)
         }
       },
-      props.cwd ? null : h('div', { className: 'dsv-tree-note' }, '未检测到工作区：先在 DSH 里打开一个会话'),
+      props.cwd ? null : h('div', { className: 'dsv-tree-note' }, COPY.emptyState),
       error ? h('div', { className: 'dsv-tree-error' }, error) : null,
       props.cwd ? renderEntries(props.cwd, 0) : null
     ),

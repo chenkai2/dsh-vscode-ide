@@ -42,6 +42,20 @@ src/client/
    - 状态栏 → `registry.registerStatusItem(...)`
 3. **kernel 不知道任何 feature 的业务**；窗口里出现的每个区域内容都来自注册表。
 
+## Root 的来源与校验
+
+工作台同时只有一个 Folder，它的绝对路径就是 Root，也是 `api/*` 里所有路径解析的基准
+（术语见 [GLOSSARY.md](../GLOSSARY.md)）。
+
+Root 按三级优先级确定：URL 上的 `?folder=<绝对路径>`（只对本次页面加载有效、不写入记忆，只认 `folder`
+这个名字）→ 上一次由用户手动打开、并按会话记住的 Folder → 该会话的 Workspace。前两级与 DSH 的 Workspace
+无关：打开一个目录不会创建、也不会切换会话的工作区（见 [ADR-0002](adr/0002-folder-is-not-a-workspace.md)）。
+打不开的路径（不存在、没有权限、是文件）只让这一级失效：顶部红条提示，按下一级降级，URL 参数保留。
+
+客户端可以给任意 `api/*` 请求带上 `root`；宿主校验（绝对路径、存在、是目录、`realpath` 成功）后以它为
+解析基准，不带 `root` 时仍回落到会话 cwd。**没有路径白名单**，
+取舍与后果见 [ADR-0001](adr/0001-client-supplied-root.md)。
+
 ## 契约 v1（`ctx.vscodeIde`）
 
 所有贡献都带 `apiVersion`。内核只接受 `1`，其它版本会**告警并丢弃**，不会崩。
@@ -90,6 +104,10 @@ type WorkbenchContext = {
 }
 ```
 
+其中 `cwd` 是当前 Root 的绝对路径，不再必然等于会话工作目录（来源见「Root 的来源与校验」）。
+完全没有根时 `cwd` 为 `null`、原因在 `cwdError`；**某一级打不开但已降级到下一级**时属于「部分失败」，
+`cwd` 仍是可用的根，具体哪个路径失败、为什么失败只出现在窗口顶部的红条里，不写进 `cwdError`。
+
 ## 当前内置 feature 的注册方式
 
 | feature | 区域 | 注册内容 |
@@ -125,4 +143,3 @@ K2 已完成：
   `registry.addStyles(CSS)` 注入，内核只保留窗口壳/状态栏/命令面板等共享部分。
 - ✅ 命令按 feature 下移：`features/*/commands.ts`，由各自 `register()` 注册；
   内核只保留 `core-commands.ts`（窗口/导航/探针），`assemble/` 层已删除。
-

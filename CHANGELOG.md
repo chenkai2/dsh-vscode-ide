@@ -16,11 +16,20 @@ When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` →
 
 - 包名改为 `@chenkai114/dsh-vscode-ide`（自己维护的 scope）。上游 `dsh-vscode-ide` 归 `dshcodespace`，
   同名包无法由本仓库发布，两者是独立的包；`install.mjs` 与冒烟断言改为从 `package.json` 读名字
+- Root 不再只来自会话 cwd：任意 `api/*` 请求可携带 `root`，宿主按「绝对路径 / 存在 / 是目录 / `realpath`」
+  校验后以它为解析基准，**不做路径白名单**（ADR-0001）；不带 `root` 的请求仍回落到会话 cwd
+- 切换 Root 时若还有未保存的改动会先确认；切换完成后关闭全部标签页
+- 打不开的路径（不存在 / 没权限 / 是文件）只在顶部红条提示，并按下一级来源降级，URL 参数保留
 
 ### Added
 
 - GitHub Actions 发布工作流（`.github/workflows/publish.yml`）：npm Trusted Publishing（OIDC，无需 token），
   由 GitHub Release 或手动触发；带 `release:check`（只允许前进一步，防止空号）与 `prepublishOnly` 本地发布护栏
+- `?folder=<绝对路径>` 直达：带这个参数的 URL 打开 Code Space 时自动指向该目录。优先级为 `?folder=` >
+  上次手动打开（按会话记忆）> 会话工作区；参数只对本次加载有效、不写入记忆，只认 `folder` 这个名字
+- **Open Folder**：资源管理器标题栏与命令面板各一个入口，复用 DSH 的目录选择器（本机是系统对话框）；
+  单根、替换语义，打开的目录不会登记成 DSH 工作区（ADR-0002）
+- 没有会话时也能用 `?folder=` 打开工作台浏览与编辑文件；本地终端、Git、内容搜索同样可用，只有 SSH 终端需要远程工作区
 
 ### Fixed
 
