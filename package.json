@@ -96,11 +96,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/beiryang/dsh-vscode-ide.git"
+    "url": "git+https://github.com/chenkai2/dsh-vscode-ide.git"
   },
-  "homepage": "https://github.com/beiryang/dsh-vscode-ide#readme",
+  "homepage": "https://github.com/chenkai2/dsh-vscode-ide#readme",
   "bugs": {
-    "url": "https://github.com/beiryang/dsh-vscode-ide/issues"
+    "url": "https://github.com/chenkai2/dsh-vscode-ide/issues"
   },
   "optionalDependencies": {
     "@homebridge/node-pty-prebuilt-multiarch": "^0.14.1"
