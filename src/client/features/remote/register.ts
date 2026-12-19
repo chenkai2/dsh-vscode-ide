@@ -3,6 +3,7 @@
 import { registry } from '../../kernel/registry'
 import { dshInject, dshService, setDirectoryFlowState } from '../../kernel/dshContext'
 import { pickDirectory } from '../folder/picker'
+import { toLocalBrowse } from '../folder/localBrowse'
 import { installRemoteWorkspaceAppearance } from './appearance'
 import { DirectoryFlow, type LocalBrowse } from './DirectoryFlow'
 import { RemoteProbe } from './RemoteProbe'
@@ -109,28 +110,3 @@ type UiWorkspaceLike = {
   }>
 }
 
-/**
- * 把 uiWorkspace 的列目录原语适配成「宿主应用内浏览」。
- *
- * 宿主合成 native 后端时 uiWorkspace.listDirectory 依旧存在、只是以
- * directory-picker/unavailable 拒绝，由 DirectoryFlow 据此退回系统选择器。
- */
-function toLocalBrowse(uiWorkspace: UiWorkspaceLike | undefined): LocalBrowse | undefined {
-  if (!uiWorkspace || typeof uiWorkspace.listDirectory !== 'function') return undefined
-  // 类方法不带绑定：先 bind 再交出去，否则调用时 this 丢失。
-  const listDirectory = uiWorkspace.listDirectory.bind(uiWorkspace)
-  return {
-    list: async (path) => {
-      const listing = await listDirectory(path)
-      const crumbs = Array.isArray(listing?.crumbs) ? listing.crumbs : []
-      const index = listing?.path ? crumbs.findIndex((crumb) => crumb.path === listing.path) : -1
-      return {
-        path: String(listing?.path ?? ''),
-        ...(index > 0 ? { parent: crumbs[index - 1].path } : {}),
-        // 不隐藏点目录：服务器上的 home（/root）常常只有 .cache/.config 这类目录，
-        // 过滤后列表会空成「没有子目录」，反而挡住选择；远程标签页同样不过滤。
-        entries: (listing?.entries ?? []).map((entry) => ({ name: entry.name, path: entry.path, type: 'directory' }))
-      }
-    }
-  }
-}

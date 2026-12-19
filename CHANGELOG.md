@@ -10,6 +10,16 @@ Unreleased entries accumulate under `## Unreleased` and are folded into the vers
 Version format: `MAJOR.MINOR.PATCH` where **PATCH starts at 10** (10, 11, 12 … 99) and always has two digits.
 When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` → `1.2.10`).
 
+## Unreleased
+
+### Fixed
+
+- 「打开文件夹」在反向代理 / 远程访问部署下仍然打不开：宿主编译的选择器后端是 `browse` 时
+  `uiWorkspace.pickDirectory()` 必然被拒（`directoryPicker.pick needs the native capability`）。
+  现在读页面上 `__DSH_DIRECTORY_PICKER_BACKEND__` 的 `kind`，`browse` 直接走应用内目录浏览
+  （复用「添加工作区」那套 `DirectoryFlow`），`native` 失败也按同一个错误特征退回浏览，不再把内部
+  capability 错误抛给用户；`__dsv.probe()` 的 `features.folder.picker` 会显示当前后端
+
 ## 1.1.17 — 2026.12.20
 
 ### Fixed

@@ -8,10 +8,13 @@
  */
 
 import { dshService } from '../../kernel/dshContext'
+import { pickViaBrowse } from './browsePicker'
+import { toLocalBrowse } from './localBrowse'
 
 /** 宿主 `uiWorkspace` 里本流程用到的原语 */
 export type DirectoryPickerHost = {
   pickDirectory?: () => Promise<string | null>
+  listDirectory?: (path?: string) => Promise<unknown>
 }
 
 type DesktopPicker = { pick?: () => Promise<string | null> }
@@ -56,12 +59,55 @@ export function setPickerHost(host: DirectoryPickerHost | undefined) {
  *   不传时按当前根 ctx 现取（`dshService('uiWorkspace')`）。
  * @returns 选中的绝对路径；用户取消或没有可用选择器时返回 null。
  */
-export function pickDirectory(host?: DirectoryPickerHost): Promise<string | null> {
+export async function pickDirectory(host?: DirectoryPickerHost): Promise<string | null> {
   const desktop = (globalThis as unknown as { __DSH_DIRECTORY_PICKER__?: DesktopPicker }).__DSH_DIRECTORY_PICKER__
   if (desktop && typeof desktop.pick === 'function') return desktop.pick()
+
   const service = host ?? injectedHost ?? dshService<DirectoryPickerHost>('uiWorkspace')
-  if (service && typeof service.pickDirectory === 'function') return service.pickDirectory()
-  // 两条路都没有时按钮会「点了没反应」：留一条线索，别让人怀疑是事件没接上
+  if (!service) {
+    // 两条路都没有时按钮会「点了没反应」：留一条线索，别让人怀疑是事件没接上
+    console.warn('[dsh-vscode-ide] 没有可用的目录选择器：__DSH_DIRECTORY_PICKER__ 与 uiWorkspace 都不可用')
+    return null
+  }
+
+  // 反向代理 / 远程访问部署下宿主合成的是 browse 能力，`pickDirectory` 必然被拒；
+  // 这种情况直接走应用内浏览，别把内部的 capability 错误丢给用户。
+  const browseLocal = toLocalBrowse(service as Parameters<typeof toLocalBrowse>[0])
+  if (backendKind() === 'browse' && browseLocal) {
+    return pickViaBrowse({ browseLocal, pick: service.pickDirectory?.bind(service) })
+  }
+
+  if (typeof service.pickDirectory === 'function') {
+    try {
+      return await service.pickDirectory()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (browseLocal && /needs the (native|browse) capability|directory-picker\/unavailable/.test(message)) {
+        // 系统选择器用不了：退回应用内浏览，而不是把异常抛给按钮
+        return pickViaBrowse({ browseLocal, pick: service.pickDirectory?.bind(service) })
+      }
+      throw error
+    }
+  }
+
+  if (browseLocal) return pickViaBrowse({ browseLocal })
   console.warn('[dsh-vscode-ide] 没有可用的目录选择器：__DSH_DIRECTORY_PICKER__ 与 uiWorkspace 都不可用')
-  return Promise.resolve(null)
+  return null
+}
+
+/**
+ * 宿主声明的选择器后端（`native` / `browse`）。
+ *
+ * 由 `@deepseek-ai/dsh-host-directory-picker-auto` 在页面上注入；取不到时按 `native` 处理，
+ * 让 `pickDirectory` 先试一次，失败再退回应用内浏览。
+ */
+function backendKind(): 'native' | 'browse' | 'unknown' {
+  try {
+    // 宿主把广告值放在页面全局里，形状是 `{ kind: 'native' | 'browse' }`；也容忍裸字符串
+    const value = (globalThis as unknown as { __DSH_DIRECTORY_PICKER_BACKEND__?: unknown }).__DSH_DIRECTORY_PICKER_BACKEND__
+    const kind = typeof value === 'string' ? value : (value as { kind?: unknown } | null)?.kind
+    return kind === 'native' || kind === 'browse' ? kind : 'unknown'
+  } catch {
+    return 'unknown'
+  }
 }
