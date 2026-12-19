@@ -10,6 +10,18 @@ Unreleased entries accumulate under `## Unreleased` and are folded into the vers
 Version format: `MAJOR.MINOR.PATCH` where **PATCH starts at 10** (10, 11, 12 … 99) and always has two digits.
 When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` → `1.2.10`).
 
+## Unreleased
+
+### Changed
+
+- 启动时不再探测远程连接：`listProfiles` 改由打开「远程」面板时触发（反向代理部署上该接口返回 403，
+  每次加载都在控制台留一条无意义的错误）
+
+### Fixed
+
+- 加载时 `api/roots` 的 409（`no-workspace`）：还没有会话时不再请求会话根——`folder.resolve()`
+  跳过「会话回落」这一档，终端面板的轮询也等会话出现后再开始
+
 ## 1.1.18 — 2026.12.20
 
 ### Fixed

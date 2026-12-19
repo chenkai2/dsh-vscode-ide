@@ -10,7 +10,6 @@ type Profile = { id: string; name?: string; host?: string; user?: string }
 let state: Record<string, boolean> = {}
 const listeners = new Set<() => void>()
 let inflight: Promise<void> | null = null
-let probedOnce = false
 
 function emit() {
   for (const listener of listeners) listener()
@@ -59,9 +58,3 @@ export function probeAll(): Promise<void> {
   return inflight
 }
 
-/** 启动时只探测一次（Code Space 窗口挂载） */
-export function ensureAutoProbe(): Promise<void> {
-  if (probedOnce) return Promise.resolve()
-  probedOnce = true
-  return probeAll()
-}

@@ -6,20 +6,11 @@ import { pickDirectory } from '../folder/picker'
 import { toLocalBrowse } from '../folder/localBrowse'
 import { installRemoteWorkspaceAppearance } from './appearance'
 import { DirectoryFlow, type LocalBrowse } from './DirectoryFlow'
-import { RemoteProbe } from './RemoteProbe'
 import { RemoteView } from './RemoteView'
 import { CSS } from './styles'
 
 export function registerRemoteFeature(): () => void {
   const disposers: Array<() => void> = [registry.addStyles(CSS), installRemoteWorkspaceAppearance()]
-
-  disposers.push(
-    registry.registerOverlay({
-      apiVersion: 1,
-      id: 'remote-probe',
-      component: RemoteProbe
-    })
-  )
 
   disposers.push(
     registry.registerView({

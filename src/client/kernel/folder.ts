@@ -353,8 +353,10 @@ export const folder = {
     if (state.linkRoot) candidates.push({ root: state.linkRoot, source: 'link' })
     const remembered = rememberedFor(attached)
     if (remembered && remembered !== state.linkRoot) candidates.push({ root: remembered, source: 'remembered' })
-    // 第三档交给宿主回落：显式传 null 才能拿到会话 cwd（省略 root 会被当成"沿用当前根"）
-    candidates.push({ root: null, source: 'session' })
+    // 第三档交给宿主回落：显式传 null 才能拿到会话 cwd（省略 root 会被当成"沿用当前根"）。
+    // 还没有会话时这一档必然被宿主以 409（no-workspace）拒掉，控制台每次加载都会红一条；
+    // 此时也没有会话 cwd 可回落，直接不问。
+    if (attached) candidates.push({ root: null, source: 'session' })
 
     let failure: FolderState['error'] = null
     for (const candidate of candidates) {

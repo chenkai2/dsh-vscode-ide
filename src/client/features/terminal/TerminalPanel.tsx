@@ -29,6 +29,12 @@ export function TerminalPanel({ ctx }: { ctx?: { remote?: boolean; cwd?: string 
   React.useEffect(() => {
     let alive = true
     const probe = () => {
+      // 还没有会话时宿主必然以 409（no-workspace）拒绝，控制台每次轮询红一条；
+      // 此时也没有 cwd 可显示，直接等会话出现（`liveSession` 是依赖，会话一到就重跑）
+      if (!liveSession) {
+        setWorkspaceRemote(false)
+        return
+      }
       void api
         .roots()
         .then((info) => {
