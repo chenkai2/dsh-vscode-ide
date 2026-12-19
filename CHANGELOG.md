@@ -10,6 +10,18 @@ Unreleased entries accumulate under `## Unreleased` and are folded into the vers
 Version format: `MAJOR.MINOR.PATCH` where **PATCH starts at 10** (10, 11, 12 … 99) and always has two digits.
 When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` → `1.2.10`).
 
+## Unreleased
+
+### Fixed
+
+- 部署用 `cordis.patch.yml` 的 `connection.config.trustedHosts` 配可信域时，`/remote-ssh/api/*`
+  一律 403 `untrusted host`：宿主准入的兜底一直在静默失效 —— `ctx.inject(['connection'])` 不够，
+  cordis 会在 `connection.admit()` 内部解析嵌套服务时抛 `without inject`，被 `catch` 吞成 null，
+  于是只看得到 `--trusted-host`。改为同时 inject `connection.authentication`，并在拿不到宿主准入时
+  打一次告警说明「只按 `--trusted-host` 判定」
+- 内置远程层在解析不到 `@deepseek-ai/dsh-tools` 的机器上整层挂载失败（路由 404）：声明工具的能力改为
+  可选，缺这个包时跳过模型工具注册，路由与面板照常可用
+
 ## 1.1.19 — 2026.12.20
 
 ### Changed
