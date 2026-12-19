@@ -12,7 +12,7 @@ import { layout } from '../../kernel/layout'
 import { workspace } from '../editor/monaco/workspace'
 import { terminal } from '../terminal/terminal'
 import { COPY } from './copy'
-import { pickDirectory } from './picker'
+import { pickDirectory, type DirectoryPickerHost } from './picker'
 
 /** 挑选器最长等多久：桌面壳的窗口被吞掉时不至于让按钮永久失效 */
 const PICK_TIMEOUT_MS = 60_000
@@ -94,12 +94,12 @@ export function applyFolderSwitch(signal: FolderSwitch): void {
  * 未保存改动由切换前守卫确认，这里不再问第二遍；挑选器取消、守卫里选取消（`vetoed`）、
  * 切换失败（`failed`）时都保持现状，失败的细节由窗口红条展示。
  */
-export async function openFolderFlow(): Promise<void> {
+export async function openFolderFlow(host?: DirectoryPickerHost): Promise<void> {
   // 连点按钮/重复执行命令时不叠出两个系统对话框
   if (opening) return
   opening = true
   try {
-    const path = await pickQuietly()
+    const path = await pickQuietly(host)
     if (!path) return
 
     const outcome = await folder.openFolder(path)
@@ -114,9 +114,9 @@ export async function openFolderFlow(): Promise<void> {
  * 挑选器会抛（桌面壳拒绝、宿主服务异常）：按「用户没选」处理，
  * 否则按钮的 `void openFolderFlow()` 会留下一个未处理的 rejection。
  */
-async function pickQuietly(): Promise<string | null> {
+async function pickQuietly(host?: DirectoryPickerHost): Promise<string | null> {
   try {
-    return await withPickTimeout(pickDirectory(), PICK_TIMEOUT_MS)
+    return await withPickTimeout(pickDirectory(host), PICK_TIMEOUT_MS)
   } catch (error) {
     console.warn('[dsh-vscode-ide] 目录选择器失败', error)
     return null

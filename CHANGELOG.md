@@ -10,6 +10,15 @@ Unreleased entries accumulate under `## Unreleased` and are folded into the vers
 Version format: `MAJOR.MINOR.PATCH` where **PATCH starts at 10** (10, 11, 12 … 99) and always has two digits.
 When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` → `1.2.10`).
 
+## Unreleased
+
+### Fixed
+
+- 「打开文件夹」点了没反应、控制台报「没有可用的目录选择器」：插件根 ctx 只 inject 了 `uiSession`，
+  `dshService('uiWorkspace')` 取不到服务。改为按远程流程的同一套办法在运行时
+  `dshInject(['slots','uiWorkspace'])` 拿实例并交给挑选器；`__dsv.probe()` 的 `features.folder.picker`
+  会显示最终走的是桌面桥还是 `uiWorkspace`
+
 ## 1.1.16 — 2026.12.19
 
 ### Changed
