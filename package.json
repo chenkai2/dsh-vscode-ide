@@ -1,6 +1,6 @@
 {
   "name": "@chenkai114/dsh-vscode-ide",
-  "version": "1.1.15",
+  "version": "1.1.16",
   "description": "A lightweight VS Code-like workbench for DeepSeek Harness Web: Monaco editor core, an independent floating workbench window, and opt-in feature modules (SSH, terminals, git, diff).",
   "type": "module",
   "license": "MIT",
@@ -51,8 +51,8 @@
   },
   "peerDependencies": {
     "cordis": "^4.0.0-rc.7",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0"
+    "react": "^18.2.0 || ^19.3.1",
+    "react-dom": "^18.2.0 || ^19.3.1"
   },
   "peerDependenciesMeta": {
     "react": {
@@ -63,8 +63,8 @@
     }
   },
   "devDependencies": {
-    "@types/react": "^18.3.0",
-    "@types/react-dom": "^18.3.0",
+    "@types/react": "~19.3.3",
+    "@types/react-dom": "~19.3.0",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
     "esbuild": "^0.25.0",

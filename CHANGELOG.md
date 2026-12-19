@@ -10,6 +10,27 @@ Unreleased entries accumulate under `## Unreleased` and are folded into the vers
 Version format: `MAJOR.MINOR.PATCH` where **PATCH starts at 10** (10, 11, 12 … 99) and always has two digits.
 When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` → `1.2.10`).
 
+## 1.1.16 — 2026.12.19
+
+### Changed
+
+- 合入上游 1.1.15 / 1.1.16：发布元数据仍指向自己的 scope 与仓库（`@chenkai114/dsh-vscode-ide` / `chenkai2`），
+  与上游同名包互不影响
+- 支持 DSH 0.3.0-rc.2：`engines.dsh` 上界从 `<0.3.0-0` 放宽到 `<0.4.0-0`（下界不变）。对照 0.3.0 的升级指南核过：
+  我们用的插槽（`sidebar.panellist` / `settings.section` / `conversation.session.header.actions` /
+  两处 `directoryFlow`）都还在；`connection.admit()` 仍是 `/api` 网关用的同一道准入（内部改为
+  `isTrustedRequest` + 认证服务）；`webStartup` / `webRuntime` 已移除，信任判定自动走 `admit` 回落；
+  `webServer.register` 新默认 `auth: 'required'`，我们沿用默认 —— 从 DSH 页面发起的同源请求带 Peer，不受影响
+- 客户端按 React 19 编译：`react` / `react-dom` 的 peer 范围改为 `^18.2.0 || ^19.3.1`，
+  `@types/react` / `@types/react-dom` 升到 19.3（DSH 0.2.3-alpha.2 起提供 React 19，不再支持 18）。
+  代码没有用 React 19 移除的 API，`tsc` 与构建通过
+
+### Fixed
+
+- 侧栏入口不再触发 `layout.selectPanel: main panel "dsv.launcher" is not registered`：本插件是自绘窗口，
+  没有 main 槽位，而 0.3.0 的侧栏会把每一行都当成主面板去选中。入口按钮改为拦住冒泡；入口位置设为
+  「会话顶部」或「关闭」时不再注册侧栏那一行（此前会留下一个点了就报错的空行）（#15，chenkai2）
+
 ## 1.1.15 — 2026.12.17
 
 ### Changed
@@ -30,14 +51,6 @@ When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` →
 - **Open Folder**：资源管理器标题栏与命令面板各一个入口，复用 DSH 的目录选择器（本机是系统对话框）；
   单根、替换语义，打开的目录不会登记成 DSH 工作区（ADR-0002）
 - 没有会话时也能用 `?folder=` 打开工作台浏览与编辑文件；本地终端、Git、内容搜索同样可用，只有 SSH 终端需要远程工作区
-
-### Fixed
-
-- 适配 DSH 0.3.0：`engines.dsh` 从 `>=0.1.3-alpha.2 <0.3.0-0` 放宽到 `<0.4.0-0`。此前 0.3.0 会把整个 bundle
-  判成 `incompatible-version` 直接跳过，插件在 0.3.0 上完全不加载
-- 侧栏入口不再触发 `layout.selectPanel: main panel "dsv.launcher" is not registered`：本插件是自绘窗口，
-  没有 main 槽位，而 0.3.0 的侧栏会把每一行都当成主面板去选中。入口按钮改为拦住冒泡；入口位置设为
-  「会话顶部」或「关闭」时不再注册侧栏那一行（此前会留下一个点了就报错的空行）
 
 ## 1.1.14 — 2026.12.11
 
