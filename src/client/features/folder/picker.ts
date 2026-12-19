@@ -35,7 +35,12 @@ let injectedHost: DirectoryPickerHost | undefined
  *
  * @returns 两条路各自是否可用，以及最终会用哪一条。
  */
-export function describePicker(): { desktop: boolean; uiWorkspace: boolean; source: 'desktop' | 'uiWorkspace' | 'none' } {
+export function describePicker(): {
+  desktop: boolean
+  uiWorkspace: boolean
+  backend: 'native' | 'browse' | 'unknown'
+  source: 'desktop' | 'uiWorkspace' | 'none'
+} {
   const desktop = (globalThis as unknown as { __DSH_DIRECTORY_PICKER__?: DesktopPicker }).__DSH_DIRECTORY_PICKER__
   const hasDesktop = Boolean(desktop && typeof desktop.pick === 'function')
   const service = injectedHost ?? dshService<DirectoryPickerHost>('uiWorkspace')
@@ -43,6 +48,7 @@ export function describePicker(): { desktop: boolean; uiWorkspace: boolean; sour
   return {
     desktop: hasDesktop,
     uiWorkspace: hasService,
+    backend: backendKind(),
     source: hasDesktop ? 'desktop' : hasService ? 'uiWorkspace' : 'none'
   }
 }
