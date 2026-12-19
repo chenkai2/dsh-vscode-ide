@@ -10,6 +10,15 @@ Unreleased entries accumulate under `## Unreleased` and are folded into the vers
 Version format: `MAJOR.MINOR.PATCH` where **PATCH starts at 10** (10, 11, 12 … 99) and always has two digits.
 When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` → `1.2.10`).
 
+## Unreleased
+
+### Changed
+
+- 拿不到宿主准入时的告警同时写 `~/.dsh/code-space-remote.log`：`dsh web` 默认没有 console exporter，
+  `logger.warn` 只进内存环形缓冲，stdout 与日志文件都看不到，这条线索正好是排查「远程面板为什么 403」用的
+- `trustedHosts` 采样补一档：启动参数为空时读 `connection` 实例上的 `trustedHosts`（即 config 生效后的列表），
+  与宿主载体栅栏同源，不新增信任面
+
 ## 1.1.20 — 2026.12.20
 
 ### Fixed
