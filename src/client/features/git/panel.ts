@@ -17,7 +17,7 @@ export function scanNote(discovered: number, truncated: boolean): string | null 
   if (!truncated) return null
   return discovered === 0
     ? '没有扫到仓库：扫描失败或超时，可以重试，或直接钉住仓库目录。'
-    : '仓库太多，宿主只返回了一部分；可以钉住关心的仓库。'
+    : '扫描没跑完（超时或仓库太多），只返回了一部分；可以钉住关心的仓库。'
 }
 
 /** 错误/占位块的标题：按宿主的 code 说真话，绝不把所有失败都叫「不是 Git 仓库」 */

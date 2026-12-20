@@ -1023,7 +1023,17 @@ export const git = {
       // readPinned 对每个已存值都跑了一遍 pinEntryFor：存储里的原始写法（`{root}` / 字符串 /
       // 规范化前的路径）与身份不一定一致，必须按解析后的身份比
       const scan = await readPinned(cwd, remote)
-      const entries = scan.entries.filter((item) => item.key !== wanted)
+      // 同一仓库可能被钉了不止一条（钉住仓库内子目录后又被钉了仓库根）：按「解析到的仓库身份」
+      // 一起删，否则 📌 要点两次才清干净
+      const repo = repoByKey(wanted) ?? state.repos.find((item) => item.key === wanted || item.pinKey === wanted)
+      // 一条钉子可能钉在仓库内的子目录上（身份是子目录），another 可能钉在仓库根：只要有前缀包含关系就
+      // 算同一个仓库。嵌套仓库不会被单独列出（扫描命中即不下探），所以这里不会误删别的仓库的钉子。
+      const sameRepo = (itemKey: string) =>
+        itemKey === wanted ||
+        itemKey.startsWith(`${wanted}/`) ||
+        wanted.startsWith(`${itemKey}/`) ||
+        (repo !== undefined && (itemKey === repo.key || itemKey === repo.pinKey))
+      const entries = scan.entries.filter((item) => !sameRepo(item.key))
       savePinned(cwd, entries, scan.carried)
       if (epoch !== workspaceEpoch) return
       publish({ pinned: entries })

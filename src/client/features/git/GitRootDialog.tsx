@@ -135,7 +135,12 @@ export function GitRootDialog({ cwd, remote }: { cwd: string | null; remote?: bo
     snapshot.scan === 'empty'
       ? h('div', { className: 'dsv-gitroot-hint' }, '远端没有返回仓库清单（宿主尚未支持远端扫描，或 SSH 已断开）：现在按单仓库工作，仍可手动钉住工作区里的目录。')
       : null,
-    scanNote(snapshot.discovered, snapshot.truncated) ? h('div', { className: 'dsv-gitroot-hint' }, scanNote(snapshot.discovered, snapshot.truncated)!) : null,
+    snapshot.scan === 'empty'
+      ? null
+      : (() => {
+          const note = scanNote(snapshot.discovered, snapshot.truncated)
+          return note === null ? null : h('div', { className: 'dsv-gitroot-hint' }, note)
+        })(),
     busy
       ? h('div', { className: 'dsv-gitroot-hint' }, '正在扫描…')
       : rows.length === 0

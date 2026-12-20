@@ -669,6 +669,12 @@ function RepoGroup({
   )
 }
 
+/** 扫描被截断时的说明（只算一次） */
+function renderScanNote(snap: { discovered: number; truncated: boolean }) {
+  const note = scanNote(snap.discovered, snap.truncated)
+  return note === null ? null : h('div', { className: 'dsv-scm-scan-note' }, note)
+}
+
 export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: boolean }) {
   const snap = React.useSyncExternalStore(git.subscribe, git.getSnapshot)
   const [messages, setMessages] = React.useState<Record<string, string>>({})
@@ -1010,7 +1016,8 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
           '远端没有返回仓库清单：按单仓库模式工作'
         )
       : null,
-    scanNote(snap.discovered, snap.truncated) ? h('div', { className: 'dsv-scm-scan-note' }, scanNote(snap.discovered, snap.truncated)!) : null,
+    // 远端空清单时 `scan === 'empty'` 已经有一条说明，再挂 scanNote 会出现两句互相矛盾的解释
+    snap.scan === 'empty' ? null : renderScanNote(snap),
 
     /* 没有工作区 */
     !cwd
