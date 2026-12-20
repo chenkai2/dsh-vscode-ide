@@ -13,6 +13,7 @@ import * as React from 'react'
 import { h } from '../../h'
 import { api } from '../../kernel/transport'
 import { git, normalizeGitDir, toAbsolute, type GitRepo, type PinnedRepo } from './git'
+import { scanNote } from './panel'
 import { gitRootDialog } from './rootDialog'
 
 export function GitRootDialog({ cwd, remote }: { cwd: string | null; remote?: boolean }) {
@@ -21,6 +22,8 @@ export function GitRootDialog({ cwd, remote }: { cwd: string | null; remote?: bo
   const [candidates, setCandidates] = React.useState<string[]>([])
   const [manual, setManual] = React.useState('')
   const [busy, setBusy] = React.useState(false)
+  /** 正在钉住 / 取消钉住的那一行；期间禁掉所有钉子按钮（写存储是跨 await 的读-改-写） */
+  const [pending, setPending] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
 
   React.useEffect(() => {
@@ -54,26 +57,38 @@ export function GitRootDialog({ cwd, remote }: { cwd: string | null; remote?: bo
         : '这个路径钉不住，检查一下是不是存在的目录。'
   /** 钉住 / 取消钉住：远端只接受工作区内的路径，被拒时把原因写在对话框里 */
   const toggle = async (key: string) => {
+    if (pending !== null) return
     setError(null)
-    if (isPinned(key)) {
-      await git.unpin(key)
-      return
+    setPending(key)
+    try {
+      if (isPinned(key)) {
+        await git.unpin(key)
+        return
+      }
+      const outcome = await git.pin(key)
+      if (outcome !== 'ok') setError(pinProblem(outcome))
+    } finally {
+      setPending(null)
     }
-    const outcome = await git.pin(key)
-    if (outcome !== 'ok') setError(pinProblem(outcome))
   }
   const apply = async (value: string) => {
-    if (!cwd || !value.trim()) return
+    if (!cwd || !value.trim() || pending !== null) return
     setError(null)
-    const outcome = await git.pin(value.trim())
-    if (outcome === 'ok') setManual('')
-    else setError(pinProblem(outcome))
+    setPending(value.trim())
+    try {
+      const outcome = await git.pin(value.trim())
+      if (outcome === 'ok') setManual('')
+      else setError(pinProblem(outcome))
+    } finally {
+      setPending(null)
+    }
   }
 
   const rows: Array<{ key: string; label: string; title: string; note: string }> = []
   for (const entry of pinned) {
-    // 远端钉住项能对上扫描结果时，展示服务器上的绝对路径
-    const known = repos.find((repo) => repo.key === entry.key)
+    // 钉子能对上仓库时展示仓库自己的路径：钉的是仓库内子目录时 key 已被 adopt 成仓库根，
+    // 只能按 pinKey 对上
+    const known = repos.find((repo) => repo.key === entry.key || repo.pinKey === entry.key)
     rows.push({
       key: entry.key,
       label: known?.root || entry.label,
@@ -116,7 +131,7 @@ export function GitRootDialog({ cwd, remote }: { cwd: string | null; remote?: bo
     snapshot.scan === 'empty'
       ? h('div', { className: 'dsv-gitroot-hint' }, '远端没有返回仓库清单（宿主尚未支持远端扫描，或 SSH 已断开）：现在按单仓库工作，仍可手动钉住工作区里的目录。')
       : null,
-    snapshot.truncated ? h('div', { className: 'dsv-gitroot-hint' }, '仓库太多，扫描结果被截断过；钉住后就不会再被截掉。') : null,
+    scanNote(snapshot.repos.length, snapshot.truncated) ? h('div', { className: 'dsv-gitroot-hint' }, scanNote(snapshot.repos.length, snapshot.truncated)!) : null,
     busy
       ? h('div', { className: 'dsv-gitroot-hint' }, '正在扫描…')
       : rows.length === 0
@@ -142,9 +157,10 @@ export function GitRootDialog({ cwd, remote }: { cwd: string | null; remote?: bo
                     className: 'dsv-gitroot-item-btn',
                     'data-on': isPinned(row.key) ? 'true' : 'false',
                     title: isPinned(row.key) ? '取消钉住' : '钉住这个仓库',
+                    disabled: pending !== null,
                     onClick: () => void toggle(row.key)
                   },
-                  isPinned(row.key) ? '取消钉住' : '钉住'
+                  pending === row.key ? '处理中…' : isPinned(row.key) ? '取消钉住' : '钉住'
                 )
               )
             )
@@ -181,7 +197,11 @@ export function GitRootDialog({ cwd, remote }: { cwd: string | null; remote?: bo
         },
         '重新扫描'
       ),
-      h('button', { className: 'dsv-gitroot-primary', disabled: !manual.trim(), onClick: () => void apply(manual) }, '钉住这个目录'),
+      h(
+        'button',
+        { className: 'dsv-gitroot-primary', disabled: !manual.trim() || pending !== null, onClick: () => void apply(manual) },
+        '钉住这个目录'
+      ),
       h('button', { onClick: () => gitRootDialog.close() }, '关闭')
     )
   )

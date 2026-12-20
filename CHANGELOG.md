@@ -12,6 +12,27 @@ When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` →
 
 ## Unreleased
 
+### Fixed
+
+- 远端扫描超时只放弃本地等待、远端 `find`/`git` 仍在跑并留下孤儿进程，且把「没扫完」报成「没有仓库」：
+  扫描脚本加 12s 硬上限 watchdog（进程组自检后才 kill），超时会关闭 channel、保留已找到的仓库并标 `truncated`；
+  没有仓库但 `truncated` 时界面说「扫描失败或超时」，不再说「仓库太多」
+- 越界 `gitDir` 由 500 改为 **400 `bad-argument`**（`withGitDir` / `ref` / `branch` 三类参数错误一并修）
+- 远端缺 `git` / `find` 时静默返回空清单、日志零记录：脚本开头 `command -v` 守卫（退出码 4/5/6）+ 结尾
+  `@@stat cand/ok` 统计，`cand>0 && ok=0` 也会落日志
+- 嵌套仓库语义本地/远端相反：统一为「命中仓库即不再往该仓库内部下探」（submodule 不再被当成独立仓库重复提交）
+- **既有安全缺陷**：远端 `git/discard` 的 `untracked` 只挡前导 `..`，`x/../../victim.txt` 能删到工作区之外；
+  现在逐段校验 + 规范化前缀校验，并按远端实际结果计数（`rm -f` 恒 0 导致 `removed` 不可信）
+- SSH 断开时 `git/repos` 因先做远端 root 校验而 500，降级分支不可达：`root === sessionCwd` 时跳过该校验
+  （该值来自会话本身），其它 root 仍校验
+- 切换远端工作区后显示上一工作区的分支与改动、新工作区首个状态请求被吞掉：加 workspace epoch，`attach` 换根时
+  作废在途请求，`fetchRepo` 在 await 前后比对代次
+- 本地钉住「仓库里的子目录」后 📌 永远取消不掉（adopt 改了仓库 key 却没回写钉子）：保留 `pinKey` 并把钉子合回
+  同一仓库，`unpin` 按解析后的身份比较
+- >10 个仓库时轮询整体失效（全部折叠后连主仓库都不刷新）：改为「主仓库每轮 + 展开项 + 折叠组轮转切片」
+- 编辑器「与 HEAD 比较」按文件所属仓库取 target（多仓库工作区根不是仓库时不再直接报错）
+- 删掉已成死分支的 `unsupported` 文案，补 `outside` / `bad-argument` 的说明；远端根标签不再把相对路径写成 `/app`
+
 ### Added
 
 - 远端工作区的源码管理也支持多仓库：宿主在远端一次 SSH 内 `find` + `git rev-parse` 规范化，返回

@@ -17,6 +17,7 @@ import { statusInfo } from '../../../kernel/status'
 import { problemsStore, type Problem } from '../problems'
 import { DEFAULT_EDITOR_FONT, prefs } from '../../../kernel/prefs'
 import { isDark } from '../../../kernel/theme'
+import { repoTargetForPath } from '../../git/git'
 import { loadMonaco } from './loader'
 import { defineThemes, syncTheme, themeName } from './theme'
 
@@ -1672,7 +1673,10 @@ export const workspace = {
     const model = models.get(tab.key)
     if (!model) return
     try {
-      const head = await api.gitHead(tab.path)
+      // 多仓库工作区：这个文件属于哪个仓库就用哪个仓库的调用目标（工作区根通常不是仓库）。
+      // 一个仓库都对不上时退回工作区根，按宿主自己的解释来，不额外弹错。
+      const target = repoTargetForPath(tab.path)
+      const head = await api.gitHead(tab.path, target ?? undefined)
       await workspace.openDiff(
         { path: tab.path, name: `${tab.name} · HEAD`, text: head.exists ? head.text : '' },
         { path: tab.path, name: `${tab.name} · 未保存`, text: model.getValue() }

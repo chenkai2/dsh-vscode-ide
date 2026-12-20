@@ -25,6 +25,7 @@ import { FileIcon } from '../explorer/FileIcon'
 import { registry } from '../../kernel/registry'
 import { api } from '../../kernel/transport'
 import { git, normalizePath, repoTarget, type GitChange, type GitRepo, type RepoStatus } from './git'
+import { POLL_INTERVAL_MS, pollTargets, rootLabelFor, scanNote, statusHint, statusTitle } from './panel'
 import { gitRootDialog } from './rootDialog'
 
 function dirOf(path: string): string {
@@ -523,47 +524,6 @@ function ChangeList({
   )
 }
 
-/** 错误/占位块的标题：按宿主的 code 说真话，绝不把所有失败都叫「不是 Git 仓库」 */
-function statusTitle(status: RepoStatus, remote: boolean): string {
-  switch (status.code) {
-    case 'git-dubious-ownership':
-      return 'Git 拒绝访问这个仓库（所有权校验未通过）'
-    case 'git-missing':
-      return '找不到 Git 可执行文件'
-    case 'git-failed':
-      return 'Git 命令执行失败'
-    case 'unsupported':
-      return '这个仓库在当前模式下不可用'
-    case 'bad-root':
-      return '这个目录打不开'
-    case 'no-repo':
-      return remote ? '当前远程目录不是 Git 仓库' : '当前目录不是 Git 仓库'
-    default:
-      return 'Git 状态读取失败'
-  }
-}
-
-function statusHint(status: RepoStatus, remote: boolean): string {
-  switch (status.code) {
-    case 'git-dubious-ownership':
-      return '按上面提示把仓库目录加进 safe.directory 后重试（那是宿主与仓库目录的所有权不一致，不是路径写错）。'
-    case 'git-missing':
-      return '宿主进程需要能执行 git：装好 Git（或让 PATH 里能找到它）后再刷新。'
-    case 'git-failed':
-      return '可以钉住另一个目录再试；详细报错见宿主日志。'
-    case 'unsupported':
-      return '远程工作区只支持工作区内的仓库：把钉子换成工作区里的目录。'
-    case 'bad-root':
-      return '目录可能被删除或改过名，重新钉住一次即可。'
-    case 'no-repo':
-      return remote
-        ? '把工作区指到仓库根目录，或钉住服务器上某个子目录作为仓库。'
-        : '可以钉住工作区里某个子目录作为仓库，或把工作区切到仓库根目录。'
-    default:
-      return '宿主没有给出可读的错误：可能是宿主接口没起好，或代理层出错了。'
-  }
-}
-
 /** 单个仓库的错误块；message 原样展示（含宿主的 safe.directory 命令） */
 function RepoErrorBlock({
   status,
@@ -770,10 +730,12 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
 
   const repos = snap.repos
   const primary = repos.find((repo) => repo.key === snap.primaryKey) ?? repos[0] ?? null
+  /** 主仓库的调用目标；还没有主仓库时是 null（不能退化成 ''，那是远端顶层仓库的身份） */
+  const primaryTarget = repoTarget(snap.primaryKey)
   const multi = !snap.single && repos.length > 0
   /** 单仓库模式下仓库不在工作区根：显示它自己的路径（远端显示服务器上的绝对路径） */
   const rootShown = !multi && primary !== null && (remote ? primary.gitDir !== '' : normalizePath(primary.root) !== normalizePath(cwd ?? ''))
-  const rootLabel = remote ? primary?.root || (primary?.gitDir ? `/${primary.gitDir}` : '') : snap.root
+  const rootLabel = rootLabelFor(primary, Boolean(remote), snap.root)
 
   /** 仓库多时（>10）默认只展开有改动的，其余折叠 */
   const defaultExpanded = React.useCallback(
@@ -785,16 +747,25 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
     [expandedMap, defaultExpanded]
   )
 
-  // 5 秒轮询只刷「可见」（展开着）的仓库；用 ref 让定时器不随每次渲染重建
-  const visibleRef = React.useRef<string[]>([])
-  visibleRef.current = repos.filter((repo) => isExpanded(repo)).map((repo) => repo.key)
+  // 5 秒轮询：主仓库每轮都刷；折叠的按轮转切片刷（全部折叠时也会有仓库被探到）。
+  // 用 ref 让定时器不随每次渲染重建，同时读到最新的展开状态。
+  const expandedRef = React.useRef(isExpanded)
+  expandedRef.current = isExpanded
+  const pollCursor = React.useRef(0)
   React.useEffect(() => {
     if (!cwd) return
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      const keys = visibleRef.current
-      if (keys.length > 0) void git.refreshRepos(keys)
-    }, 5000)
+      const current = git.getSnapshot()
+      const round = pollTargets({
+        repos: current.repos,
+        primaryKey: current.primaryKey,
+        expanded: expandedRef.current,
+        cursor: pollCursor.current
+      })
+      pollCursor.current = round.cursor
+      if (round.keys.length > 0) void git.refreshRepos(round.keys)
+    }, POLL_INTERVAL_MS)
     return () => window.clearInterval(timer)
   }, [cwd])
 
@@ -842,10 +813,10 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
     }
     setOpenCommit(hash)
     if (commitDetails[hash]) return
+    if (!primaryTarget) return
     setCommitBusy(hash)
     try {
-      const target = repoTarget(snap.primaryKey ?? '')
-      const info = await api.gitCommitInfo(hash, target ?? {})
+      const info = await api.gitCommitInfo(hash, primaryTarget)
       setCommitDetails((previous) => ({ ...previous, [hash]: { files: info.files ?? [] } }))
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause)
@@ -861,10 +832,16 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
     await git.run(label, action, snap.primaryKey)
   }
 
+  /** 从某个提交建分支：还没扫到主仓库时无处可发，直接不动 */
+  const createBranchAt = (commit: Commit, name: string) => {
+    if (!primaryTarget) return
+    void runCommitAction('创建分支', () => api.gitCreateBranch(name, fullRef(commit), primaryTarget))
+  }
+
   const openCommitFile = async (hash: string, filePath: string) => {
+    if (!primaryTarget) return
     try {
-      const target = repoTarget(snap.primaryKey ?? '')
-      const result = await api.gitCommitFile(hash, filePath, target ?? {})
+      const result = await api.gitCommitFile(hash, filePath, primaryTarget)
       const name = baseOf(filePath)
       registry.openDiff(
         { path: filePath, name: `${name} · ${hash}^`, text: result.left },
@@ -1033,7 +1010,7 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
           '远端没有返回仓库清单：按单仓库模式工作'
         )
       : null,
-    snap.truncated ? h('div', { className: 'dsv-scm-scan-note' }, '仓库太多，宿主只返回了一部分；可以钉住关心的仓库。') : null,
+    scanNote(snap.repos.length, snap.truncated) ? h('div', { className: 'dsv-scm-scan-note' }, scanNote(snap.repos.length, snap.truncated)!) : null,
 
     /* 没有工作区 */
     !cwd
@@ -1073,7 +1050,8 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
             onToggleStage: (change: GitChange, staged: boolean) => toggleStage(repo, change, staged),
             onMenu: (event: React.MouseEvent, change: GitChange, staged: boolean) => openMenu(repo, event, change, staged),
             onPush: () => void git.push(repo.key),
-            onUnpin: () => void git.unpin(repo.key)
+            // 钉住的是仓库里的子目录时 key 已被 adopt 成仓库根，取消钉住要按钉子的原始值匹配
+            onUnpin: () => void git.unpin(repo.pinKey ?? repo.key)
           })
         )
 
@@ -1247,7 +1225,8 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
                 const commit = commitMenu.commit
                 setCommitMenu(null)
                 if (!window.confirm(`检出提交 ${commit.hash}？工作区会切换到该提交（detached HEAD）。`)) return
-                void runCommitAction('检出提交', () => api.gitCheckout(fullRef(commit), repoTarget(snap.primaryKey ?? '') ?? {}))
+                if (!primaryTarget) return
+                void runCommitAction('检出提交', () => api.gitCheckout(fullRef(commit), primaryTarget))
               }
             },
             '检出此提交…'
@@ -1273,7 +1252,8 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
                 const commit = commitMenu.commit
                 setCommitMenu(null)
                 if (!window.confirm(`撤销提交 ${commit.hash}「${commit.subject}」？\n会生成一条反向提交，已推送的内容需要再推一次。`)) return
-                void runCommitAction('撤销提交', () => api.gitRevert(fullRef(commit), repoTarget(snap.primaryKey ?? '') ?? {}))
+                if (!primaryTarget) return
+                void runCommitAction('撤销提交', () => api.gitRevert(fullRef(commit), primaryTarget))
               }
             },
             '撤销此提交…'
@@ -1304,7 +1284,7 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
                   const name = branchName.trim()
                   setBranchFor(null)
                   setBranchName('')
-                  void runCommitAction('创建分支', () => api.gitCreateBranch(name, fullRef(commit), repoTarget(snap.primaryKey ?? '') ?? {}))
+                  createBranchAt(commit, name)
                 }
               }
             }),
@@ -1323,7 +1303,7 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
                     const name = branchName.trim()
                     setBranchFor(null)
                     setBranchName('')
-                    void runCommitAction('创建分支', () => api.gitCreateBranch(name, fullRef(commit), repoTarget(snap.primaryKey ?? '') ?? {}))
+                    createBranchAt(commit, name)
                   }
                 },
                 '创建'
