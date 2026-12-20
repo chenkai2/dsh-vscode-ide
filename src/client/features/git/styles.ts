@@ -777,6 +777,18 @@ export const CSS = `
   cursor: pointer;
 }
 
+/* 远端仓库的服务器绝对路径：副标题，长路径由省略号收住，完整值在 title 里 */
+.dsv-scm-repo-path {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsv-fg-dim);
+  font-size: 10px;
+}
+
 .dsv-scm-repo-branch {
   max-width: 40%;
   overflow: hidden;

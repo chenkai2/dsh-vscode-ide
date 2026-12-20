@@ -36,6 +36,23 @@ function baseOf(path: string): string {
   return path.split('/').pop() ?? path
 }
 
+/**
+ * 仓库的定位文字：本地是绝对路径，远端是服务器上的绝对路径（扫描给的 `repos[].root`）。
+ *
+ * 钉住但扫描没给路径时退回工作区内的相对路径 —— 不能拿镜像形状的本地路径冒充远端路径。
+ */
+function repoTooltip(repo: GitRepo, remote: boolean): string {
+  if (!remote) return repo.root
+  if (repo.root) return `服务器路径：${repo.root}`
+  return `工作区内路径：${repo.gitDir || '.'}（服务器绝对路径未知）`
+}
+
+/** 远端分组头上的副标题：服务器绝对路径（太长由 CSS 截断，完整路径在 title 里） */
+function repoPathLabel(repo: GitRepo, remote: boolean): string {
+  if (!remote) return ''
+  return repo.root || (repo.gitDir || '')
+}
+
 function codeHint(code: string): string {
   if (code === 'M') return '已修改'
   if (code === 'A') return '已新增'
@@ -631,11 +648,14 @@ function RepoGroup({
         { className: 'dsv-scm-section-toggle', title: expanded ? '折叠这个仓库' : '展开这个仓库', onClick: onToggleExpanded },
         expanded ? '▾' : '▸'
       ),
-      h('span', { className: 'dsv-scm-repo-name', title: repo.root, onClick: onToggleExpanded }, repo.name),
+      h('span', { className: 'dsv-scm-repo-name', title: repoTooltip(repo, remote), onClick: onToggleExpanded }, repo.name),
+      repoPathLabel(repo, remote)
+        ? h('span', { className: 'dsv-scm-repo-path', title: repoTooltip(repo, remote) }, repoPathLabel(repo, remote))
+        : null,
       repo.pinned
         ? h('button', { className: 'dsv-scm-pin', 'data-on': 'true', title: '已钉住（点击取消钉住）', onClick: onUnpin }, '📌')
         : null,
-      h('span', { className: 'dsv-scm-repo-branch', title: repo.root }, `⎇ ${branch}`),
+      h('span', { className: 'dsv-scm-repo-branch', title: repoTooltip(repo, remote) }, `⎇ ${branch}`),
       sync ? h('span', { className: 'dsv-scm-sync' }, sync) : null,
       h('span', { className: 'dsv-scm-spacer' }),
       h('span', { className: 'dsv-scm-count', title: '改动数（含已暂存）' }, String(changes)),
@@ -751,6 +771,9 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
   const repos = snap.repos
   const primary = repos.find((repo) => repo.key === snap.primaryKey) ?? repos[0] ?? null
   const multi = !snap.single && repos.length > 0
+  /** 单仓库模式下仓库不在工作区根：显示它自己的路径（远端显示服务器上的绝对路径） */
+  const rootShown = !multi && primary !== null && (remote ? primary.gitDir !== '' : normalizePath(primary.root) !== normalizePath(cwd ?? ''))
+  const rootLabel = remote ? primary?.root || (primary?.gitDir ? `/${primary.gitDir}` : '') : snap.root
 
   /** 仓库多时（>10）默认只展开有改动的，其余折叠 */
   const defaultExpanded = React.useCallback(
@@ -938,8 +961,8 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
             },
             snap.branch ? `⎇ ${snap.branch}` : '源代码管理'
           ),
-      !multi && snap.root && normalizePath(snap.root) !== normalizePath(cwd ?? '')
-        ? h('span', { className: 'dsv-scm-root', title: `仓库根：${snap.root}` }, ` · ${snap.root}`)
+      rootShown && rootLabel
+        ? h('span', { className: 'dsv-scm-root', title: `仓库根：${rootLabel}` }, ` · ${rootLabel}`)
         : null,
       !multi && (snap.ahead || snap.behind) ? h('span', { className: 'dsv-scm-sync', title: '本地领先 / 落后远端' }, `↑${snap.ahead} ↓${snap.behind}`) : null,
       remote ? h('span', { className: 'dsv-scm-sync', title: '命令在服务器上执行' }, '远程') : null,
@@ -1003,6 +1026,13 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
     snap.scan === 'error' && snap.scanMessage
       ? h('div', { className: 'dsv-scm-scan-note', title: snap.scanMessage }, `仓库扫描失败：${snap.scanMessage}`)
       : null,
+    snap.scan === 'empty'
+      ? h(
+          'div',
+          { className: 'dsv-scm-scan-note', title: '宿主尚未支持远端仓库扫描，或 SSH 已断开' },
+          '远端没有返回仓库清单：按单仓库模式工作'
+        )
+      : null,
     snap.truncated ? h('div', { className: 'dsv-scm-scan-note' }, '仓库太多，宿主只返回了一部分；可以钉住关心的仓库。') : null,
 
     /* 没有工作区 */
@@ -1043,7 +1073,7 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
             onToggleStage: (change: GitChange, staged: boolean) => toggleStage(repo, change, staged),
             onMenu: (event: React.MouseEvent, change: GitChange, staged: boolean) => openMenu(repo, event, change, staged),
             onPush: () => void git.push(repo.key),
-            onUnpin: () => git.unpin(repo.root)
+            onUnpin: () => void git.unpin(repo.key)
           })
         )
 
