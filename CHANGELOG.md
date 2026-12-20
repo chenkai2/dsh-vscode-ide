@@ -10,6 +10,23 @@ Unreleased entries accumulate under `## Unreleased` and are folded into the vers
 Version format: `MAJOR.MINOR.PATCH` where **PATCH starts at 10** (10, 11, 12 … 99) and always has two digits.
 When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` → `1.2.10`).
 
+## Unreleased
+
+### Added
+
+- 远端工作区的源码管理也支持多仓库：宿主在远端一次 SSH 内 `find` + `git rev-parse` 规范化，返回
+  `{root, name, gitDir}`；客户端按 `{root: 工作区根, gitDir}` 寻址，不再把远端绝对路径当 `root` 回传。
+  扫描规则与本地一致（3 层内、跳过依赖目录、50 个上限），远端预算放宽到 10 秒，超时保留已找到的结果
+- 远端「钉住仓库」：可以钉扫描漏掉的仓库（仅限工作区内），按 `gitDir` 去重，旧格式（本地绝对路径数组）
+  自动迁移；远端根取不到时旧钉子保留、下次重扫再换算
+
+### Fixed
+
+- 远端 `gitDir` 越界：宿主 `withGitDir` 现在拒绝含 `..` 的路径（客户端也会拒，但宿主是最后一道门）
+- 刚 `git init` 的空仓库在远端会让整条 `git/status` 报错（`rev-parse --abbrev-ref HEAD` 无兜底），
+  现在与本地一样退成 `HEAD`
+- 远端只读命令补 `-c safe.directory=*`，与本地一致的「读得到、写不放行」边界
+
 ## 1.1.22 — 2026.12.20
 
 ### Added
