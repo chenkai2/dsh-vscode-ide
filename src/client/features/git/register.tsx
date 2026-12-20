@@ -12,7 +12,7 @@ function GitView({ ctx }: { ctx: WorkbenchContext }) {
 }
 
 function GitRootOverlay({ ctx }: { ctx: WorkbenchContext }) {
-  return h(GitRootDialog, { remote: ctx.remote })
+  return h(GitRootDialog, { cwd: ctx.cwd, remote: ctx.remote })
 }
 
 export function registerGitFeature(): () => void {

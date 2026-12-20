@@ -1,18 +1,20 @@
 /**
- * 源代码管理面板（VS Code 风格）：
+ * 源代码管理面板（VS Code 风格）：一个工作区里的所有 Git 仓库分组显示。
  *
- *   ⎇ main  ↑1 ↓0                     [⤴ 推送] [↻]
- *   ┌──────────────────────────────────────────────┐
- *   │ 提交信息（Ctrl+Enter 提交）                    │
- *   └──────────────────────────────────────────────┘
- *   [     ✓ 提交 (1)     ][▾]
- *   ▾ 已暂存的更改 (1)                        [ − ]
- *      M  Bidding.py        Bidding           [ −]
- *   ▾ 更改 (9999)                            [ ＋ ]
- *      U  ahp.html          AHP               [ ＋ ]
+ *   ⎇ 找到 2 个仓库                          [↻] [⋯]
+ *   ┌────────────────────────────────────────────────────┐
+ *   │ ▾ api.shop.sc.weibo.com  ⎇ main  ↑1 ↓0      [3] [⤴] │
+ *   │    提交信息（Ctrl+Enter 提交）                        │
+ *   │    [     ✓ 提交 (1)     ][▾]                        │
+ *   │    ▾ 已暂存的更改 (1)                         [ − ]  │
+ *   │    ▾ 更改 (2)                                 [ ＋ ]  │
+ *   │ ▸ shop.sc.weibo.com      ⎇ master            [0]    │
+ *   └────────────────────────────────────────────────────┘
+ *
+ * 每个仓库各管各的：自己的提交信息、自己的提交按钮、自己的暂存/丢弃/对比。
+ * 只有一个仓库且就是工作区根时退回单仓库布局（不加分组折叠层）。
  *
  * 右键单行：打开对比 / 暂存 / 放弃更改 / 复制路径。
- * 提交按钮右侧 ▾：提交 / 提交全部 / 提交并推送。
  * 所有写操作都在宿主侧用固定参数的 git 命令完成（不经 shell）。
  */
 
@@ -22,7 +24,7 @@ import { h } from '../../h'
 import { FileIcon } from '../explorer/FileIcon'
 import { registry } from '../../kernel/registry'
 import { api } from '../../kernel/transport'
-import { git, type GitChange } from './git'
+import { git, normalizePath, repoTarget, type GitChange, type GitRepo, type RepoStatus } from './git'
 import { gitRootDialog } from './rootDialog'
 
 function dirOf(path: string): string {
@@ -44,7 +46,7 @@ function codeHint(code: string): string {
   return code
 }
 
-type MenuState = { x: number; y: number; change: GitChange; staged: boolean }
+type MenuState = { x: number; y: number; change: GitChange; staged: boolean; repoKey: string }
 
 type Commit = {
   hash: string
@@ -246,20 +248,24 @@ function Row({
   change,
   busy,
   staged,
+  onOpen,
+  onToggleStage,
   onMenu
 }: {
   change: GitChange
   busy: boolean
   staged: boolean
-  onMenu: (event: React.MouseEvent, change: GitChange, staged: boolean) => void
+  onOpen: () => void
+  onToggleStage: () => void
+  onMenu: (event: React.MouseEvent) => void
 }) {
   return h(
     'div',
     {
       className: 'dsv-scm-row',
       title: `${change.path}\n${codeHint(change.code)}（右键更多操作）`,
-      onClick: () => void git.openChange(change),
-      onContextMenu: (event: React.MouseEvent) => onMenu(event, change, staged)
+      onClick: onOpen,
+      onContextMenu: onMenu
     },
     h(FileIcon, { name: baseOf(change.path), dir: false, expanded: false }),
     h('span', { className: 'dsv-scm-name' }, baseOf(change.path)),
@@ -274,8 +280,7 @@ function Row({
         disabled: busy,
         onClick: (event: React.MouseEvent) => {
           event.stopPropagation()
-          if (staged) void git.unstage([change.absPath])
-          else void git.stage([change.absPath])
+          onToggleStage()
         }
       },
       staged ? '−' : '＋'
@@ -313,12 +318,384 @@ function Section({
   )
 }
 
+/** 一个仓库的提交区：独立 message + 独立提交按钮（不再有跨仓库的「全部提交」） */
+function CommitBox({
+  repo,
+  message,
+  dropdownOpen,
+  multi,
+  onMessage,
+  onSubmit,
+  onSubmitAll,
+  onSubmitAndPush,
+  onToggleDropdown,
+  onCloseDropdown
+}: {
+  repo: GitRepo
+  message: string
+  dropdownOpen: boolean
+  multi: boolean
+  onMessage: (value: string) => void
+  onSubmit: () => void
+  onSubmitAll: () => void
+  onSubmitAndPush: () => void
+  onToggleDropdown: () => void
+  onCloseDropdown: () => void
+}) {
+  const busy = repo.status.busy
+  const staged = repo.status.changes.filter((change) => change.staged).length
+  const canCommit = staged > 0 && message.trim().length > 0 && !busy
+  const hasMessage = message.trim().length > 0 && !busy
+  return h(
+    'div',
+    { className: 'dsv-scm-commit-item' },
+    h('textarea', {
+      className: 'dsv-scm-message',
+      rows: 2,
+      placeholder: multi ? `提交信息（只提交到 ${repo.name}，Ctrl+Enter）` : '提交信息（Ctrl+Enter 提交）',
+      value: message,
+      disabled: busy,
+      onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => onMessage(event.target.value),
+      onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault()
+          onSubmit()
+        }
+      }
+    }),
+    h(
+      'div',
+      { className: 'dsv-scm-commit-row' },
+      h(
+        'button',
+        {
+          className: 'dsv-scm-commit-btn',
+          disabled: !canCommit,
+          title: staged === 0 ? '先暂存要提交的文件' : message.trim() ? '提交已暂存的更改（Ctrl+Enter）' : '先写提交信息',
+          onClick: onSubmit
+        },
+        busy ? '处理中…' : `✓ 提交${staged > 0 ? ` (${staged})` : ''}`
+      ),
+      h(
+        'button',
+        {
+          className: 'dsv-scm-commit-caret',
+          title: '更多提交方式（都只影响这个仓库）',
+          disabled: busy,
+          onClick: (event: React.MouseEvent) => {
+            event.stopPropagation()
+            onToggleDropdown()
+          }
+        },
+        '▾'
+      )
+    ),
+    dropdownOpen
+      ? h(
+          'div',
+          { className: 'dsv-scm-dropdown', onPointerDown: (event: React.PointerEvent) => event.stopPropagation() },
+          h('button', { disabled: !canCommit, onClick: () => { onCloseDropdown(); onSubmit() } }, '提交已暂存的更改'),
+          h(
+            'button',
+            { disabled: !hasMessage, onClick: () => { onCloseDropdown(); onSubmitAll() } },
+            multi ? `暂存 ${repo.name} 全部并提交` : '提交全部更改（先全部暂存）'
+          ),
+          h('button', { disabled: !hasMessage, onClick: () => { onCloseDropdown(); onSubmitAndPush() } }, '提交并推送')
+        )
+      : null,
+    repo.status.note ? h('div', { className: 'dsv-scm-note', title: repo.status.note }, repo.status.note) : null
+  )
+}
+
+/** 一个仓库的变更列表：已暂存 / 更改 两组，动作只作用于本仓库 */
+function ChangeList({
+  repo,
+  collapsed,
+  onToggle,
+  onOpen,
+  onToggleStage,
+  onMenu,
+  emptyInline
+}: {
+  repo: GitRepo
+  collapsed: { staged: boolean; unstaged: boolean }
+  onToggle: (key: 'staged' | 'unstaged') => void
+  onOpen: (change: GitChange) => void
+  onToggleStage: (change: GitChange, staged: boolean) => void
+  onMenu: (event: React.MouseEvent, change: GitChange, staged: boolean) => void
+  emptyInline: boolean
+}) {
+  const status = repo.status
+  const busy = status.busy
+  const staged = status.changes.filter((change) => change.staged)
+  const unstaged = status.changes.filter((change) => !change.staged)
+  const empty =
+    status.phase === 'ready' && status.changes.length === 0
+      ? emptyInline
+        ? h('div', { className: 'dsv-scm-repo-empty' }, '没有未提交的变更')
+        : h('div', { className: 'dsv-scm-empty' }, h('span', { className: 'dsv-scm-empty-icon' }, '✓'), '没有未提交的变更')
+      : null
+  return h(
+    'div',
+    { className: 'dsv-tree dsv-scm-list' },
+    empty,
+    staged.length > 0
+      ? h(
+          React.Fragment,
+          null,
+          h(Section, {
+            title: '已暂存的更改',
+            count: staged.length,
+            collapsed: collapsed.staged,
+            onToggle: () => onToggle('staged'),
+            actionTitle: '本仓库全部取消暂存',
+            actionLabel: '−',
+            onAction: () => void git.unstageAll(repo.key),
+            disabled: busy
+          }),
+          staged.length > 500 ? h('div', { className: 'dsv-tree-note' }, `仅显示前 500 条（共 ${staged.length} 条）`) : null,
+          collapsed.staged
+            ? null
+            : staged
+                .slice(0, 500)
+                .map((change) =>
+                  h(Row, {
+                    key: `s:${change.path}`,
+                    change,
+                    busy,
+                    staged: true,
+                    onOpen: () => onOpen(change),
+                    onToggleStage: () => onToggleStage(change, true),
+                    onMenu: (event: React.MouseEvent) => onMenu(event, change, true)
+                  })
+                )
+        )
+      : null,
+    unstaged.length > 0
+      ? h(
+          React.Fragment,
+          null,
+          h(Section, {
+            title: '更改',
+            count: unstaged.length,
+            collapsed: collapsed.unstaged,
+            onToggle: () => onToggle('unstaged'),
+            actionTitle: '本仓库全部暂存',
+            actionLabel: '＋',
+            onAction: () => void git.stageAll(repo.key),
+            disabled: busy
+          }),
+          unstaged.length > 500 ? h('div', { className: 'dsv-tree-note' }, `仅显示前 500 条（共 ${unstaged.length} 条）`) : null,
+          collapsed.unstaged
+            ? null
+            : unstaged
+                .slice(0, 500)
+                .map((change) =>
+                  h(Row, {
+                    key: `u:${change.path}`,
+                    change,
+                    busy,
+                    staged: false,
+                    onOpen: () => onOpen(change),
+                    onToggleStage: () => onToggleStage(change, false),
+                    onMenu: (event: React.MouseEvent) => onMenu(event, change, false)
+                  })
+                )
+        )
+      : null
+  )
+}
+
+/** 错误/占位块的标题：按宿主的 code 说真话，绝不把所有失败都叫「不是 Git 仓库」 */
+function statusTitle(status: RepoStatus, remote: boolean): string {
+  switch (status.code) {
+    case 'git-dubious-ownership':
+      return 'Git 拒绝访问这个仓库（所有权校验未通过）'
+    case 'git-missing':
+      return '找不到 Git 可执行文件'
+    case 'git-failed':
+      return 'Git 命令执行失败'
+    case 'unsupported':
+      return '这个仓库在当前模式下不可用'
+    case 'bad-root':
+      return '这个目录打不开'
+    case 'no-repo':
+      return remote ? '当前远程目录不是 Git 仓库' : '当前目录不是 Git 仓库'
+    default:
+      return 'Git 状态读取失败'
+  }
+}
+
+function statusHint(status: RepoStatus, remote: boolean): string {
+  switch (status.code) {
+    case 'git-dubious-ownership':
+      return '按上面提示把仓库目录加进 safe.directory 后重试（那是宿主与仓库目录的所有权不一致，不是路径写错）。'
+    case 'git-missing':
+      return '宿主进程需要能执行 git：装好 Git（或让 PATH 里能找到它）后再刷新。'
+    case 'git-failed':
+      return '可以钉住另一个目录再试；详细报错见宿主日志。'
+    case 'unsupported':
+      return '远程工作区只支持工作区内的仓库：把钉子换成工作区里的目录。'
+    case 'bad-root':
+      return '目录可能被删除或改过名，重新钉住一次即可。'
+    case 'no-repo':
+      return remote
+        ? '把工作区指到仓库根目录，或钉住服务器上某个子目录作为仓库。'
+        : '可以钉住工作区里某个子目录作为仓库，或把工作区切到仓库根目录。'
+    default:
+      return '宿主没有给出可读的错误：可能是宿主接口没起好，或代理层出错了。'
+  }
+}
+
+/** 单个仓库的错误块；message 原样展示（含宿主的 safe.directory 命令） */
+function RepoErrorBlock({
+  status,
+  remote,
+  compact,
+  onPin
+}: {
+  status: RepoStatus
+  remote: boolean
+  compact: boolean
+  onPin: () => void
+}) {
+  return h(
+    'div',
+    { className: compact ? 'dsv-scm-repo-error' : 'dsv-scm-empty' },
+    compact ? null : h('span', { className: 'dsv-scm-empty-icon' }, '⎇'),
+    h('div', { className: 'dsv-scm-error-head' }, statusTitle(status, remote)),
+    status.message ? h('div', { className: 'dsv-scm-error-message' }, status.message) : null,
+    h('div', { className: 'dsv-scm-error-hint' }, statusHint(status, remote)),
+    status.code ? h('div', { className: 'dsv-scm-error-code' }, status.code) : null,
+    compact
+      ? null
+      : h('button', { className: 'dsv-scm-root-btn', title: '选择并钉住一个仓库目录', onClick: onPin }, '选择仓库目录…')
+  )
+}
+
+/** 一个仓库分组：标题（仓库名 / 分支 / 改动数）+ 折叠 + 独立提交区 */
+function RepoGroup({
+  repo,
+  expanded,
+  message,
+  collapsed,
+  dropdownOpen,
+  remote,
+  onToggleExpanded,
+  onMessage,
+  onSubmit,
+  onSubmitAll,
+  onSubmitAndPush,
+  onToggleDropdown,
+  onCloseDropdown,
+  onToggleSection,
+  onOpen,
+  onToggleStage,
+  onMenu,
+  onPush,
+  onUnpin
+}: {
+  repo: GitRepo
+  expanded: boolean
+  message: string
+  collapsed: { staged: boolean; unstaged: boolean }
+  dropdownOpen: boolean
+  remote: boolean
+  onToggleExpanded: () => void
+  onMessage: (value: string) => void
+  onSubmit: () => void
+  onSubmitAll: () => void
+  onSubmitAndPush: () => void
+  onToggleDropdown: () => void
+  onCloseDropdown: () => void
+  onToggleSection: (key: 'staged' | 'unstaged') => void
+  onOpen: (change: GitChange) => void
+  onToggleStage: (change: GitChange, staged: boolean) => void
+  onMenu: (event: React.MouseEvent, change: GitChange, staged: boolean) => void
+  onPush: () => void
+  onUnpin: () => void
+}) {
+  const status = repo.status
+  const changes = status.changes.length
+  const busy = status.busy
+  const branch = status.phase === 'error' ? '读取失败' : status.branch ?? (status.phase === 'loading' ? '…' : '未命名分支')
+  const sync = (status.ahead || status.behind) && status.phase === 'ready' ? `↑${status.ahead} ↓${status.behind}` : ''
+  return h(
+    'div',
+    { className: 'dsv-scm-repo', 'data-expanded': expanded ? 'true' : 'false' },
+    h(
+      'div',
+      { className: 'dsv-scm-repo-head' },
+      h(
+        'button',
+        { className: 'dsv-scm-section-toggle', title: expanded ? '折叠这个仓库' : '展开这个仓库', onClick: onToggleExpanded },
+        expanded ? '▾' : '▸'
+      ),
+      h('span', { className: 'dsv-scm-repo-name', title: repo.root, onClick: onToggleExpanded }, repo.name),
+      repo.pinned
+        ? h('button', { className: 'dsv-scm-pin', 'data-on': 'true', title: '已钉住（点击取消钉住）', onClick: onUnpin }, '📌')
+        : null,
+      h('span', { className: 'dsv-scm-repo-branch', title: repo.root }, `⎇ ${branch}`),
+      sync ? h('span', { className: 'dsv-scm-sync' }, sync) : null,
+      h('span', { className: 'dsv-scm-spacer' }),
+      h('span', { className: 'dsv-scm-count', title: '改动数（含已暂存）' }, String(changes)),
+      h(
+        'button',
+        {
+          className: 'dsv-scm-icon-btn',
+          title: status.ahead > 0 ? `推送 ${status.ahead} 个提交` : '推送到远端',
+          disabled: busy || status.phase !== 'ready',
+          onClick: (event: React.MouseEvent) => {
+            event.stopPropagation()
+            onPush()
+          }
+        },
+        '⤴'
+      )
+    ),
+    expanded
+      ? h(
+          'div',
+          { className: 'dsv-scm-repo-body' },
+          status.phase === 'error'
+            ? h(RepoErrorBlock, { status, remote, compact: true, onPin: () => gitRootDialog.open() })
+            : h(
+                React.Fragment,
+                null,
+                h(CommitBox, {
+                  repo,
+                  message,
+                  dropdownOpen,
+                  multi: true,
+                  onMessage,
+                  onSubmit,
+                  onSubmitAll,
+                  onSubmitAndPush,
+                  onToggleDropdown,
+                  onCloseDropdown
+                }),
+                h(ChangeList, {
+                  repo,
+                  collapsed,
+                  onToggle: onToggleSection,
+                  onOpen,
+                  onToggleStage,
+                  onMenu,
+                  emptyInline: true
+                })
+              )
+        )
+      : null
+  )
+}
+
 export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: boolean }) {
   const snap = React.useSyncExternalStore(git.subscribe, git.getSnapshot)
-  const [message, setMessage] = React.useState('')
-  const [collapsed, setCollapsed] = React.useState({ staged: false, unstaged: false })
+  const [messages, setMessages] = React.useState<Record<string, string>>({})
+  const [expandedMap, setExpandedMap] = React.useState<Record<string, boolean>>({})
+  const [collapsedMap, setCollapsedMap] = React.useState<Record<string, { staged: boolean; unstaged: boolean }>>({})
   const [menu, setMenu] = React.useState<MenuState | null>(null)
-  const [commitDropdown, setCommitDropdown] = React.useState(false)
+  const [commitDropdown, setCommitDropdown] = React.useState<string | null>(null)
   const [rootMenu, setRootMenu] = React.useState(false)
   const [graphCollapsed, setGraphCollapsed] = React.useState(false)
   const [tip, setTip] = React.useState<{ commit: Commit; x: number; y: number } | null>(null)
@@ -340,15 +717,24 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
   })
 
   React.useEffect(() => {
-    git.attach(cwd)
+    git.attach(cwd, Boolean(remote))
   }, [cwd, remote])
+
+  // 切工作区时清掉上一个工作区的分组折叠 / 提交信息残留
+  React.useEffect(() => {
+    setMessages({})
+    setExpandedMap({})
+    setCollapsedMap({})
+    setOpenCommit(null)
+    setCommitDetails({})
+  }, [cwd])
 
   // 点别处关掉右键菜单 / 提交下拉
   React.useEffect(() => {
-    if (!menu && !commitDropdown && !rootMenu) return
+    if (!menu && commitDropdown === null && !rootMenu) return
     const close = () => {
       setMenu(null)
-      setCommitDropdown(false)
+      setCommitDropdown(null)
       setRootMenu(false)
     }
     const timer = window.setTimeout(() => {
@@ -362,33 +748,70 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
     }
   }, [menu, commitDropdown, rootMenu])
 
+  const repos = snap.repos
+  const primary = repos.find((repo) => repo.key === snap.primaryKey) ?? repos[0] ?? null
+  const multi = !snap.single && repos.length > 0
+
+  /** 仓库多时（>10）默认只展开有改动的，其余折叠 */
+  const defaultExpanded = React.useCallback(
+    (repo: GitRepo) => (repos.length > 10 ? repo.status.changes.length > 0 : true),
+    [repos.length]
+  )
+  const isExpanded = React.useCallback(
+    (repo: GitRepo) => expandedMap[repo.key] ?? defaultExpanded(repo),
+    [expandedMap, defaultExpanded]
+  )
+
+  // 5 秒轮询只刷「可见」（展开着）的仓库；用 ref 让定时器不随每次渲染重建
+  const visibleRef = React.useRef<string[]>([])
+  visibleRef.current = repos.filter((repo) => isExpanded(repo)).map((repo) => repo.key)
+  React.useEffect(() => {
+    if (!cwd) return
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      const keys = visibleRef.current
+      if (keys.length > 0) void git.refreshRepos(keys)
+    }, 5000)
+    return () => window.clearInterval(timer)
+  }, [cwd])
+
+  const collapsedFor = (repo: GitRepo) => collapsedMap[repo.key] ?? { staged: false, unstaged: false }
+  const messageFor = (repo: GitRepo) => messages[repo.key] ?? ''
+  const setMessageFor = (repo: GitRepo, value: string) => setMessages((previous) => ({ ...previous, [repo.key]: value }))
+
+  const submit = async (repo: GitRepo) => {
+    const text = messageFor(repo).trim()
+    const staged = repo.status.changes.filter((change) => change.staged).length
+    if (!text || staged === 0 || repo.status.busy) return
+    setCommitDropdown(null)
+    await git.commit(text, repo.key)
+    setMessages((previous) => ({ ...previous, [repo.key]: '' }))
+  }
+
+  const submitAll = async (repo: GitRepo) => {
+    const text = messageFor(repo).trim()
+    if (!text || repo.status.busy) return
+    setCommitDropdown(null)
+    await git.commitAll(text, repo.key)
+    setMessages((previous) => ({ ...previous, [repo.key]: '' }))
+  }
+
+  const submitAndPush = async (repo: GitRepo) => {
+    const text = messageFor(repo).trim()
+    if (!text || repo.status.busy) return
+    setCommitDropdown(null)
+    await git.commitAndPush(text, repo.key)
+    setMessages((previous) => ({ ...previous, [repo.key]: '' }))
+  }
+
+  const toggleSection = (repo: GitRepo, key: 'staged' | 'unstaged') =>
+    setCollapsedMap((previous) => {
+      const current = previous[repo.key] ?? { staged: false, unstaged: false }
+      return { ...previous, [repo.key]: { ...current, [key]: !current[key] } }
+    })
+
   const lanes = React.useMemo(() => buildLanes(snap.commits), [snap.commits])
-  const staged = snap.changes.filter((change) => change.staged)
-  const unstaged = snap.changes.filter((change) => !change.staged)
-  const canCommit = staged.length > 0 && message.trim().length > 0 && !snap.busy
-  const hasMessage = message.trim().length > 0 && !snap.busy
 
-  const submit = async () => {
-    if (!canCommit) return
-    await git.commit(message.trim())
-    setMessage('')
-  }
-
-  const submitAll = async () => {
-    if (!hasMessage) return
-    await git.commitAll(message.trim())
-    setMessage('')
-  }
-
-  const submitAndPush = async () => {
-    if (!hasMessage) return
-    await git.commitAndPush(message.trim())
-    setMessage('')
-  }
-
-  const toggle = (key: 'staged' | 'unstaged') => setCollapsed((previous) => ({ ...previous, [key]: !previous[key] }))
-
-  /** 拖动 Graph 顶部的手柄调整高度（向上拖变大） */
   const toggleCommit = async (hash: string) => {
     if (openCommit === hash) {
       setOpenCommit(null)
@@ -398,7 +821,8 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
     if (commitDetails[hash]) return
     setCommitBusy(hash)
     try {
-      const info = await api.gitCommitInfo(hash, snap.gitRoot)
+      const target = repoTarget(snap.primaryKey ?? '')
+      const info = await api.gitCommitInfo(hash, target ?? {})
       setCommitDetails((previous) => ({ ...previous, [hash]: { files: info.files ?? [] } }))
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause)
@@ -411,26 +835,22 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
   const fullRef = (commit: Commit) => commit.full ?? commit.hash
 
   const runCommitAction = async (label: string, action: () => Promise<unknown>) => {
-    await git.run(label, action)
-    await git.refresh()
+    await git.run(label, action, snap.primaryKey)
   }
 
   const openCommitFile = async (hash: string, filePath: string) => {
     try {
-      const result = await api.gitCommitFile(hash, filePath, snap.gitRoot)
+      const target = repoTarget(snap.primaryKey ?? '')
+      const result = await api.gitCommitFile(hash, filePath, target ?? {})
       const name = baseOf(filePath)
       registry.openDiff(
         { path: filePath, name: `${name} · ${hash}^`, text: result.left },
         { path: filePath, name: `${name} · ${hash}`, text: result.right }
       )
     } catch (cause) {
-      publishCommitError(cause)
+      const message = cause instanceof Error ? cause.message : String(cause)
+      window.alert(`打开提交对比失败：${message}`)
     }
-  }
-
-  const publishCommitError = (cause: unknown) => {
-    const message = cause instanceof Error ? cause.message : String(cause)
-    window.alert(`打开提交对比失败：${message}`)
   }
 
   const beginGraphResize = (event: React.PointerEvent) => {
@@ -463,62 +883,89 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
     window.addEventListener('pointerup', onUp)
   }
 
-  const openMenu = (event: React.MouseEvent, change: GitChange, stagedRow: boolean) => {
+  const openMenu = (repo: GitRepo, event: React.MouseEvent, change: GitChange, stagedRow: boolean) => {
     event.preventDefault()
     event.stopPropagation()
-    setCommitDropdown(false)
-    setMenu({ x: event.clientX, y: event.clientY, change, staged: stagedRow })
+    setCommitDropdown(null)
+    setMenu({ x: event.clientX, y: event.clientY, change, staged: stagedRow, repoKey: repo.key })
   }
 
-  const discard = (change: GitChange) => {
+  const toggleStage = (repo: GitRepo, change: GitChange, staged: boolean) => {
+    if (staged) void git.unstage([change.absPath], repo.key)
+    else void git.stage([change.absPath], repo.key)
+  }
+
+  const discard = (repo: GitRepo, change: GitChange) => {
     const untracked = change.code === 'U'
     const what = untracked ? '删除未跟踪文件' : '放弃这条更改（还原到上次提交的版本）'
-    if (!window.confirm(`确定要${what}？\n\n${change.path}\n\n此操作不可撤销。`)) return
-    void git.discard(untracked ? [] : [change.absPath], untracked ? [change.path] : [])
+    if (!window.confirm(`确定要${what}？\n\n${repo.name}/${change.path}\n\n此操作不可撤销。`)) return
+    void git.discard(untracked ? [] : [change.absPath], untracked ? [change.path] : [], repo.key)
   }
 
   const copyPath = (change: GitChange) => {
     void navigator.clipboard?.writeText(change.path).catch(() => undefined)
   }
 
+  const changeTotals = repos.reduce((total, repo) => total + repo.status.changes.length, 0)
+
   return h(
     'div',
     { className: 'dsv-panel' },
 
-    /* 分支条 */
+    /* 分支条 / 仓库总览 */
     h(
       'div',
       { className: 'dsv-scm-branch' },
-      h(
-        'span',
-        {
-          className: 'dsv-scm-branch-name',
-          title: snap.branch
-            ? `${snap.branch}${snap.ahead || snap.behind ? ` · 领先 ${snap.ahead} 个提交 / 落后 ${snap.behind} 个提交` : ' · 与上游一致'}`
-            : '未知分支'
-        },
-        snap.branch ? `⎇ ${snap.branch}` : '源代码管理'
-      ),
-      snap.gitRoot ? h('span', { className: 'dsv-scm-root', title: `Git 目录：${snap.gitRoot}` }, ` · ${snap.gitRoot}`) : null,
-      snap.ahead || snap.behind ? h('span', { className: 'dsv-scm-sync', title: '本地领先 / 落后远端' }, `↑${snap.ahead} ↓${snap.behind}`) : null,
+      multi
+        ? h(
+            React.Fragment,
+            null,
+            h('span', { className: 'dsv-scm-branch-name' }, '源代码管理'),
+            h(
+              'span',
+              { className: 'dsv-scm-repos-summary', title: '工作区里扫到的仓库数（含钉住的）' },
+              `找到 ${repos.length} 个仓库`
+            ),
+            changeTotals > 0 ? h('span', { className: 'dsv-scm-sync', title: '所有仓库的改动总数' }, `${changeTotals} 处改动`) : null
+          )
+        : h(
+            'span',
+            {
+              className: 'dsv-scm-branch-name',
+              title: snap.branch
+                ? `${snap.branch}${snap.ahead || snap.behind ? ` · 领先 ${snap.ahead} 个提交 / 落后 ${snap.behind} 个提交` : ' · 与上游一致'}`
+                : '未知分支'
+            },
+            snap.branch ? `⎇ ${snap.branch}` : '源代码管理'
+          ),
+      !multi && snap.root && normalizePath(snap.root) !== normalizePath(cwd ?? '')
+        ? h('span', { className: 'dsv-scm-root', title: `仓库根：${snap.root}` }, ` · ${snap.root}`)
+        : null,
+      !multi && (snap.ahead || snap.behind) ? h('span', { className: 'dsv-scm-sync', title: '本地领先 / 落后远端' }, `↑${snap.ahead} ↓${snap.behind}`) : null,
       remote ? h('span', { className: 'dsv-scm-sync', title: '命令在服务器上执行' }, '远程') : null,
       h('span', { className: 'dsv-scm-spacer' }),
+      !multi
+        ? h(
+            'button',
+            {
+              className: 'dsv-scm-icon-btn',
+              title: snap.ahead > 0 ? `推送 ${snap.ahead} 个提交` : '推送到远端',
+              disabled: snap.busy,
+              onClick: () => void git.push()
+            },
+            '⤴'
+          )
+        : null,
       h(
         'button',
-        {
-          className: 'dsv-scm-icon-btn',
-          title: snap.ahead > 0 ? `推送 ${snap.ahead} 个提交` : '推送到远端',
-          disabled: snap.busy,
-          onClick: () => void git.push()
-        },
-        '⤴'
+        { className: 'dsv-scm-icon-btn', title: '刷新 Git 状态（全部仓库）', onClick: () => void git.refresh() },
+        '↻'
       ),
-      h('button', { className: 'dsv-scm-icon-btn', title: '刷新 Git 状态', onClick: () => void git.refresh() }, '↻'),
       h(
         'button',
         {
           className: 'dsv-scm-icon-btn',
-          title: '仓库设置（更改 / 清除 Git 仓库目录）',
+          title: '仓库设置（钉住仓库目录 / 重新扫描）',
           onClick: (event: React.MouseEvent) => {
             event.stopPropagation()
             setRootMenu((previous) => !previous)
@@ -533,215 +980,180 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
             h(
               'div',
               { className: 'dsv-scm-menu-info' },
-              snap.branch ? `分支 ${snap.branch}` : '未命名分支',
-              snap.ahead || snap.behind ? ` · 领先 ${snap.ahead} / 落后 ${snap.behind}` : ' · 与上游一致',
-              snap.gitRoot ? ` · ${snap.gitRoot}` : ''
+              multi
+                ? `找到 ${repos.length} 个仓库 · ${changeTotals} 处改动`
+                : snap.branch
+                  ? `分支 ${snap.branch}`
+                  : '未命名分支',
+              !multi && (snap.ahead || snap.behind) ? ` · 领先 ${snap.ahead} / 落后 ${snap.behind}` : '',
+              snap.root ? ` · ${snap.root}` : ''
             ),
             h(
               'button',
-              { onClick: () => { setRootMenu(false); gitRootDialog.open() } },
-              snap.gitRoot ? '更改 Git 仓库目录…' : '选择 Git 仓库目录…'
+              { title: '选择并钉住一个仓库目录', onClick: () => { setRootMenu(false); gitRootDialog.open() } },
+              '选择仓库目录…'
             ),
-            h(
-              'button',
-              {
-                disabled: !snap.gitRoot,
-                onClick: () => {
-                  setRootMenu(false)
-                  git.setRoot('')
-                }
-              },
-              '清除选择（用工作区根）'
-            )
+            h('button', { onClick: () => { setRootMenu(false); void git.rescan() } }, '重新扫描仓库'),
+            h('button', { onClick: () => { setRootMenu(false); void git.refresh() } }, '刷新全部状态')
           )
         : null
     ),
 
-    snap.phase === 'error'
+    /* 扫描告警：git/repos 失败但还能读到单仓库状态时说清楚为什么只有一个 */
+    snap.scan === 'error' && snap.scanMessage
+      ? h('div', { className: 'dsv-scm-scan-note', title: snap.scanMessage }, `仓库扫描失败：${snap.scanMessage}`)
+      : null,
+    snap.truncated ? h('div', { className: 'dsv-scm-scan-note' }, '仓库太多，宿主只返回了一部分；可以钉住关心的仓库。') : null,
+
+    /* 没有工作区 */
+    !cwd
       ? h(
           'div',
           { className: 'dsv-scm-empty' },
           h('span', { className: 'dsv-scm-empty-icon' }, '⎇'),
-          h('div', null, remote ? '当前远程目录不是 Git 仓库' : '当前目录不是 Git 仓库'),
-          h(
-            'div',
-            { className: 'dsv-scm-hint' },
-            remote
-              ? 'Git 命令会在服务器上执行。可以指定一个子目录作为仓库，或把工作区指到仓库根目录。'
-              : '可以指定一个子目录作为仓库，或把工作区切到仓库根目录。'
-          ),
-          h('button', { className: 'dsv-scm-root-btn', onClick: () => gitRootDialog.open() }, '选择仓库目录…'),
-          snap.message && !/不是 Git 仓库/.test(snap.message) ? h('div', { className: 'dsv-scm-hint' }, snap.message) : null
+          h('div', null, '没有打开的工作区'),
+          h('div', { className: 'dsv-scm-hint' }, '先在 DSH 里打开一个会话或文件夹。')
         )
       : null,
 
-    /* 提交区 */
-    h(
-      'div',
-      { className: 'dsv-scm-commit-item' },
-      h('textarea', {
-        className: 'dsv-scm-message',
-        rows: 2,
-        placeholder: '提交信息（Ctrl+Enter 提交）',
-        value: message,
-        disabled: snap.busy,
-        onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => setMessage(event.target.value),
-        onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-            event.preventDefault()
-            void submit()
-          }
-        }
-      }),
-      h(
-        'div',
-        { className: 'dsv-scm-commit-row' },
-        h(
-          'button',
-          {
-            className: 'dsv-scm-commit-btn',
-            disabled: !canCommit,
-            title: staged.length === 0 ? '先暂存要提交的文件' : message.trim() ? '提交已暂存的更改（Ctrl+Enter）' : '先写提交信息',
-            onClick: () => void submit()
-          },
-          snap.busy ? '处理中…' : `✓ 提交${staged.length > 0 ? ` (${staged.length})` : ''}`
-        ),
-        h(
-          'button',
-          {
-            className: 'dsv-scm-commit-caret',
-            title: '更多提交方式',
-            disabled: snap.busy,
-            onClick: (event: React.MouseEvent) => {
-              event.stopPropagation()
+    /* 多仓库：按仓库分组 */
+    multi
+      ? repos.map((repo) =>
+          h(RepoGroup, {
+            key: repo.key,
+            repo,
+            expanded: isExpanded(repo),
+            message: messageFor(repo),
+            collapsed: collapsedFor(repo),
+            dropdownOpen: commitDropdown === repo.key,
+            remote: Boolean(remote),
+            onToggleExpanded: () => setExpandedMap((previous) => ({ ...previous, [repo.key]: !isExpanded(repo) })),
+            onMessage: (value: string) => setMessageFor(repo, value),
+            onSubmit: () => void submit(repo),
+            onSubmitAll: () => void submitAll(repo),
+            onSubmitAndPush: () => void submitAndPush(repo),
+            onToggleDropdown: () => {
               setMenu(null)
               setRootMenu(false)
-              setCommitDropdown((previous) => !previous)
-            }
-          },
-          '▾'
+              setCommitDropdown((previous: string | null) => (previous === repo.key ? null : repo.key))
+            },
+            onCloseDropdown: () => setCommitDropdown(null),
+            onToggleSection: (key: 'staged' | 'unstaged') => toggleSection(repo, key),
+            onOpen: (change: GitChange) => void git.openChange(change, repo.key),
+            onToggleStage: (change: GitChange, staged: boolean) => toggleStage(repo, change, staged),
+            onMenu: (event: React.MouseEvent, change: GitChange, staged: boolean) => openMenu(repo, event, change, staged),
+            onPush: () => void git.push(repo.key),
+            onUnpin: () => git.unpin(repo.root)
+          })
         )
-      ),
-      commitMenu
-        ? h(
+
+    /* 单仓库：保持原样（没有额外分组层） */
+    : primary
+      ? h(
+          React.Fragment,
+          null,
+          primary.status.phase === 'error'
+            ? h(RepoErrorBlock, {
+                status: primary.status,
+                remote: Boolean(remote),
+                compact: false,
+                onPin: () => gitRootDialog.open()
+              })
+            : h(
+                React.Fragment,
+                null,
+                h(CommitBox, {
+                  repo: primary,
+                  message: messageFor(primary),
+                  dropdownOpen: commitDropdown === primary.key,
+                  multi: false,
+                  onMessage: (value: string) => setMessageFor(primary, value),
+                  onSubmit: () => void submit(primary),
+                  onSubmitAll: () => void submitAll(primary),
+                  onSubmitAndPush: () => void submitAndPush(primary),
+                  onToggleDropdown: () => {
+                    setMenu(null)
+                    setRootMenu(false)
+                    setCommitDropdown((previous: string | null) => (previous === primary.key ? null : primary.key))
+                  },
+                  onCloseDropdown: () => setCommitDropdown(null)
+                }),
+                h(ChangeList, {
+                  repo: primary,
+                  collapsed: collapsedFor(primary),
+                  onToggle: (key: 'staged' | 'unstaged') => toggleSection(primary, key),
+                  onOpen: (change: GitChange) => void git.openChange(change, primary.key),
+                  onToggleStage: (change: GitChange, staged: boolean) => toggleStage(primary, change, staged),
+                  onMenu: (event: React.MouseEvent, change: GitChange, staged: boolean) => openMenu(primary, event, change, staged),
+                  emptyInline: false
+                })
+              )
+        )
+      : null,
+
+    /* Graph：主仓库的最近提交（多仓库时标题带上仓库名） */
+    primary
+      ? h(
+          React.Fragment,
+          null,
+          graphCollapsed
+            ? null
+            : h('div', {
+                className: 'dsv-scm-graph-resize',
+                onPointerDown: beginGraphResize,
+                onDoubleClick: () => setGraphHeight(220),
+                title: '拖动调整 Graph 高度（双击恢复默认）'
+              }),
+          h(
             'div',
-            { className: 'dsv-scm-dropdown', onPointerDown: (event: React.PointerEvent) => event.stopPropagation() },
-            h('button', { disabled: !canCommit, onClick: () => { setCommitDropdown(false); void submit() } }, '提交已暂存的更改'),
-            h('button', { disabled: !hasMessage, onClick: () => { setCommitDropdown(false); void submitAll() } }, '提交全部更改（先全部暂存）'),
-            h('button', { disabled: !hasMessage, onClick: () => { setCommitDropdown(false); void submitAndPush() } }, '提交并推送')
-          )
-        : null,
-      snap.note ? h('div', { className: 'dsv-scm-note', title: snap.note }, snap.note) : null
-    ),
-
-    /* 变更列表 */
-    h(
-      'div',
-      { className: 'dsv-tree dsv-scm-list' },
-      snap.phase === 'ready' && snap.changes.length === 0
-        ? h('div', { className: 'dsv-scm-empty' }, h('span', { className: 'dsv-scm-empty-icon' }, '✓'), '没有未提交的变更')
-        : null,
-
-      staged.length > 0
-        ? h(
-            React.Fragment,
-            null,
-            h(Section, {
-              title: '已暂存的更改',
-              count: staged.length,
-              collapsed: collapsed.staged,
-              onToggle: () => toggle('staged'),
-              actionTitle: '全部取消暂存',
-              actionLabel: '−',
-              onAction: () => void git.unstageAll(),
-              disabled: snap.busy
-            }),
-            staged.length > 500 ? h('div', { className: 'dsv-tree-note' }, `仅显示前 500 条（共 ${staged.length} 条）`) : null,
-            collapsed.staged
-              ? null
-              : staged
-                  .slice(0, 500)
-                  .map((change) => h(Row, { key: `s:${change.path}`, change, busy: snap.busy, staged: true, onMenu: openMenu }))
-          )
-        : null,
-
-      unstaged.length > 0
-        ? h(
-            React.Fragment,
-            null,
-            h(Section, {
-              title: '更改',
-              count: unstaged.length,
-              collapsed: collapsed.unstaged,
-              onToggle: () => toggle('unstaged'),
-              actionTitle: '全部暂存',
-              actionLabel: '＋',
-              onAction: () => void git.stageAll(),
-              disabled: snap.busy
-            }),
-            unstaged.length > 500 ? h('div', { className: 'dsv-tree-note' }, `仅显示前 500 条（共 ${unstaged.length} 条）`) : null,
-            collapsed.unstaged
-              ? null
-              : unstaged
-                  .slice(0, 500)
-                  .map((change) => h(Row, { key: `u:${change.path}`, change, busy: snap.busy, staged: false, onMenu: openMenu }))
-          )
-        : null
-    ),
-
-    /* Graph：最近提交 + 远端操作（顶部可拖动调高度） */
-    graphCollapsed
-      ? null
-      : h('div', {
-          className: 'dsv-scm-graph-resize',
-          onPointerDown: beginGraphResize,
-          onDoubleClick: () => setGraphHeight(220),
-          title: '拖动调整 Graph 高度（双击恢复默认）'
-        }),
-    h(
-      'div',
-      { className: 'dsv-scm-section-head' },
-      h(
-        'button',
-        { className: 'dsv-scm-section-toggle', onClick: () => setGraphCollapsed((previous) => !previous), title: graphCollapsed ? '展开' : '折叠' },
-        graphCollapsed ? '▸' : '▾'
-      ),
-      h('span', { className: 'dsv-scm-section-title', onClick: () => setGraphCollapsed((previous) => !previous) }, 'Graph'),
-      h('span', { className: 'dsv-scm-count' }, String(snap.commits.length)),
-      h('span', { className: 'dsv-scm-spacer' }),
-      h('button', { className: 'dsv-scm-icon-btn', title: '刷新', onClick: () => void git.refresh() }, '↻'),
-      h('button', { className: 'dsv-scm-icon-btn', title: '获取远端（fetch）', disabled: snap.busy, onClick: () => void git.fetch() }, '⤓'),
-      h('button', { className: 'dsv-scm-icon-btn', title: '拉取（pull）', disabled: snap.busy, onClick: () => void git.pull() }, '↓'),
-      h('button', { className: 'dsv-scm-icon-btn', title: '推送（push）', disabled: snap.busy, onClick: () => void git.push() }, '↑')
-    ),
-    graphCollapsed
-      ? null
-      : h(
-          'div',
-          { className: 'dsv-scm-graph', style: { height: `${graphHeight}px` } },
-          snap.commits.map((commit, index) =>
-            h(GraphRow, {
-              key: commit.hash,
-              commit,
-              lanes: lanes[index] ?? { dot: 0, count: 1, occupied: [true], links: [] },
-              expanded: openCommit === commit.hash,
-              detail: commitDetails[commit.hash],
-              busy: commitBusy === commit.hash,
-              onToggle: () => void toggleCommit(commit.hash),
-              onOpenFile: (filePath: string) => void openCommitFile(commit.hash, filePath),
-              onHover: (event: React.MouseEvent, hovered: Commit) => {
-                const width = 320
-                const x = Math.min(event.clientX + 14, window.innerWidth - width - 12)
-                setTip({ commit: hovered, x: Math.max(8, x), y: Math.min(event.clientY + 12, window.innerHeight - 160) })
-              },
-              onLeave: () => setTip(null),
-              onMenu: (event: React.MouseEvent, hovered: Commit) => {
-                event.preventDefault()
-                setCommitMenu({ x: event.clientX, y: event.clientY, commit: hovered })
-              }
-            })
-          )
-        ),
+            { className: 'dsv-scm-section-head' },
+            h(
+              'button',
+              { className: 'dsv-scm-section-toggle', onClick: () => setGraphCollapsed((previous) => !previous), title: graphCollapsed ? '展开' : '折叠' },
+              graphCollapsed ? '▸' : '▾'
+            ),
+            h(
+              'span',
+              { className: 'dsv-scm-section-title', onClick: () => setGraphCollapsed((previous) => !previous) },
+              multi ? `Graph · ${primary.name}` : 'Graph'
+            ),
+            h('span', { className: 'dsv-scm-count' }, String(snap.commits.length)),
+            h('span', { className: 'dsv-scm-spacer' }),
+            h('button', { className: 'dsv-scm-icon-btn', title: '刷新', onClick: () => void git.refreshRepo(primary.key) }, '↻'),
+            h('button', { className: 'dsv-scm-icon-btn', title: '获取远端（fetch）', disabled: snap.busy, onClick: () => void git.fetch(primary.key) }, '⤓'),
+            h('button', { className: 'dsv-scm-icon-btn', title: '拉取（pull）', disabled: snap.busy, onClick: () => void git.pull(primary.key) }, '↓'),
+            h('button', { className: 'dsv-scm-icon-btn', title: '推送（push）', disabled: snap.busy, onClick: () => void git.push(primary.key) }, '↑')
+          ),
+          graphCollapsed
+            ? null
+            : h(
+                'div',
+                { className: 'dsv-scm-graph', style: { height: `${graphHeight}px` } },
+                snap.commits.map((commit, index) =>
+                  h(GraphRow, {
+                    key: commit.hash,
+                    commit,
+                    lanes: lanes[index] ?? { dot: 0, count: 1, occupied: [true], links: [] },
+                    expanded: openCommit === commit.hash,
+                    detail: commitDetails[commit.hash],
+                    busy: commitBusy === commit.hash,
+                    onToggle: () => void toggleCommit(commit.hash),
+                    onOpenFile: (filePath: string) => void openCommitFile(commit.hash, filePath),
+                    onHover: (event: React.MouseEvent, hovered: Commit) => {
+                      const width = 320
+                      const x = Math.min(event.clientX + 14, window.innerWidth - width - 12)
+                      setTip({ commit: hovered, x: Math.max(8, x), y: Math.min(event.clientY + 12, window.innerHeight - 160) })
+                    },
+                    onLeave: () => setTip(null),
+                    onMenu: (event: React.MouseEvent, hovered: Commit) => {
+                      event.preventDefault()
+                      setCommitMenu({ x: event.clientX, y: event.clientY, commit: hovered })
+                    }
+                  })
+                )
+              )
+        )
+      : null,
 
     /* 提交悬停信息卡 */
     tip
@@ -805,7 +1217,7 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
                 const commit = commitMenu.commit
                 setCommitMenu(null)
                 if (!window.confirm(`检出提交 ${commit.hash}？工作区会切换到该提交（detached HEAD）。`)) return
-                void runCommitAction('检出提交', () => api.gitCheckout(fullRef(commit), snap.gitRoot))
+                void runCommitAction('检出提交', () => api.gitCheckout(fullRef(commit), repoTarget(snap.primaryKey ?? '') ?? {}))
               }
             },
             '检出此提交…'
@@ -831,7 +1243,7 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
                 const commit = commitMenu.commit
                 setCommitMenu(null)
                 if (!window.confirm(`撤销提交 ${commit.hash}「${commit.subject}」？\n会生成一条反向提交，已推送的内容需要再推一次。`)) return
-                void runCommitAction('撤销提交', () => api.gitRevert(fullRef(commit), snap.gitRoot))
+                void runCommitAction('撤销提交', () => api.gitRevert(fullRef(commit), repoTarget(snap.primaryKey ?? '') ?? {}))
               }
             },
             '撤销此提交…'
@@ -862,7 +1274,7 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
                   const name = branchName.trim()
                   setBranchFor(null)
                   setBranchName('')
-                  void runCommitAction('创建分支', () => api.gitCreateBranch(name, fullRef(commit), snap.gitRoot))
+                  void runCommitAction('创建分支', () => api.gitCreateBranch(name, fullRef(commit), repoTarget(snap.primaryKey ?? '') ?? {}))
                 }
               }
             }),
@@ -881,7 +1293,7 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
                     const name = branchName.trim()
                     setBranchFor(null)
                     setBranchName('')
-                    void runCommitAction('创建分支', () => api.gitCreateBranch(name, fullRef(commit), snap.gitRoot))
+                    void runCommitAction('创建分支', () => api.gitCreateBranch(name, fullRef(commit), repoTarget(snap.primaryKey ?? '') ?? {}))
                   }
                 },
                 '创建'
@@ -900,19 +1312,29 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
             style: { left: `${menu.x}px`, top: `${menu.y}px` },
             onPointerDown: (event: React.PointerEvent) => event.stopPropagation()
           },
-          h('button', { onClick: () => { setMenu(null); void git.openChange(menu.change) } }, '打开对比'),
+          h('button', { onClick: () => { setMenu(null); void git.openChange(menu.change, menu.repoKey) } }, '打开对比'),
           h(
             'button',
             {
               onClick: () => {
+                const repo = repos.find((item) => item.key === menu.repoKey)
                 setMenu(null)
-                if (menu.staged) void git.unstage([menu.change.absPath])
-                else void git.stage([menu.change.absPath])
+                if (repo) toggleStage(repo, menu.change, menu.staged)
               }
             },
             menu.staged ? '取消暂存' : '暂存更改'
           ),
-          h('button', { onClick: () => { setMenu(null); discard(menu.change) } }, '放弃更改…'),
+          h(
+            'button',
+            {
+              onClick: () => {
+                const repo = repos.find((item) => item.key === menu.repoKey)
+                setMenu(null)
+                if (repo) discard(repo, menu.change)
+              }
+            },
+            '放弃更改…'
+          ),
           h('button', { onClick: () => { setMenu(null); copyPath(menu.change) } }, '复制相对路径')
         )
       : null

@@ -10,6 +10,27 @@ Unreleased entries accumulate under `## Unreleased` and are folded into the vers
 Version format: `MAJOR.MINOR.PATCH` where **PATCH starts at 10** (10, 11, 12 … 99) and always has two digits.
 When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` → `1.2.10`).
 
+## Unreleased
+
+### Added
+
+- 源码管理支持**一个工作区里多个 Git 仓库**：`git/repos` 在根下最多扫 3 层（跳过 `node_modules`、
+  `vendor`、`dist`、`build`、`.cache`、`target` 与符号链接，上限 50 个仓库 / 5 秒），每个仓库一个分组，
+  各自独立的分支、改动数、提交框与推送；折叠的分组不轮询，可见的每 5 秒刷新，并发上限 4。
+  「选择仓库目录…」改为**钉住**某个仓库（存 `dsv:git.pinned.v1`，按工作区根分开），与扫描结果按 realpath 去重；
+  旧的 `dsv:git.root.v1` 自动迁移成一条钉住项
+- 仓库扫描不可用时（`git/repos` 404，或远端会话）自动退回单仓库模式，不弹窗、只 warn 一次
+
+### Fixed
+
+- 服务器上仓库属主与 DSH 运行账号不同时，git 拒绝访问（`detected dubious ownership`），插件把这句翻成
+  「不是 Git 仓库」，面板还会多挂一个 `HTTP 502`。现在只读操作带 `-c safe.directory=*` 可以正常查看；
+  写操作**不**自动放行（`.git/hooks` 会以 DSH 账号执行），返回 `git-dubious-ownership` 并给出可直接粘贴的
+  `git config --global --add safe.directory <path>`
+- git 错误按 `git-missing` / `git-dubious-ownership` / `git-failed` / `no-repo` 分类显示（中英文 git 输出都认），
+  面板不再把所有失败都说成「不是 Git 仓库」
+- `lib/host/routes.js` 缺 4 个 import，导致「检出提交」「创建分支」必定 500（ReferenceError）
+
 ## 1.1.21 — 2026.12.20
 
 ### Changed

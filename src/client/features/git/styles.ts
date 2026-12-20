@@ -561,12 +561,34 @@ export const CSS = `
   font-family: var(--dsv-mono, monospace);
   font-size: 11px;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
 }
 
 .dsv-gitroot-item:hover { background: var(--dsv-hover, rgba(127, 127, 127, 0.14)); }
 .dsv-gitroot-item[data-active="true"] { border-color: var(--dsv-accent); }
 .dsv-gitroot-item-icon { opacity: 0.7; }
+
+.dsv-gitroot-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsv-gitroot-item-btn {
+  flex: none;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--dsv-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dsv-fg-dim);
+  font-family: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.dsv-gitroot-item-btn:hover { color: var(--dsv-fg); border-color: var(--dsv-accent); }
+.dsv-gitroot-item-btn[data-on="true"] { border-color: var(--dsv-accent); color: var(--dsv-fg); }
 
 .dsv-gitroot-input {
   width: 100%;
@@ -712,4 +734,120 @@ export const CSS = `
   color: var(--dsv-fg-dim);
   font-size: 11px;
 }
+
+/* ── 多仓库：分组标题、折叠、错误块 ── */
+.dsv-scm-repos-summary {
+  color: var(--dsv-fg-dim);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsv-scm-scan-note {
+  flex: none;
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--dsv-border-soft, var(--dsv-border));
+  color: var(--dsv-fg-dim);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsv-scm-repo { flex: none; border-bottom: 1px solid var(--dsv-border-soft, var(--dsv-border)); }
+
+.dsv-scm-repo-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px 0 4px;
+  font-size: 11px;
+}
+
+.dsv-scm-repo-head:hover { background: var(--dsv-hover, rgba(127, 127, 127, 0.1)); }
+
+.dsv-scm-repo-name {
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dsv-scm-repo-branch {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsv-fg-dim);
+  font-size: 10px;
+}
+
+.dsv-scm-repo-body { padding-bottom: 4px; }
+.dsv-scm-repo-body .dsv-scm-commit-item { padding: 6px 8px 4px; }
+
+.dsv-scm-repo-empty {
+  padding: 2px 10px 8px 18px;
+  color: var(--dsv-fg-dim);
+  font-size: 11px;
+}
+
+.dsv-scm-pin {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+.dsv-scm-pin:hover { opacity: 1; }
+
+.dsv-scm-repo-error,
+.dsv-scm-empty .dsv-scm-repo-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 4px 8px 8px 18px;
+  padding: 8px;
+  border: 1px solid rgba(224, 108, 117, 0.4);
+  border-radius: 6px;
+  background: rgba(224, 108, 117, 0.06);
+}
+
+.dsv-scm-error-head { font-size: 12px; font-weight: 600; color: var(--dsv-fg); }
+
+.dsv-scm-error-message {
+  max-width: 100%;
+  font-family: var(--dsv-mono, monospace);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--dsv-fg-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.dsv-scm-error-hint { font-size: 11px; line-height: 1.6; color: var(--dsv-fg-dim); }
+
+.dsv-scm-error-code {
+  align-self: flex-start;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--dsv-hover, rgba(127, 127, 127, 0.18));
+  color: var(--dsv-fg-dim);
+  font-family: var(--dsv-mono, monospace);
+  font-size: 10px;
+}
+
+/* 单仓库的居中错误块：正文仍然靠左，命令才好复制 */
+.dsv-scm-empty .dsv-scm-error-message { max-width: 280px; text-align: left; }
 `

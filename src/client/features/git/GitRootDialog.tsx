@@ -1,37 +1,55 @@
-/** 选择 Git 仓库目录：工作区根不是仓库时，指定子目录（本地 / 远程通用）。 */
+/**
+ * 「钉住仓库目录」对话框。
+ *
+ * 语义从「单仓库换个 Git 目录」改成「往仓库列表里钉一个仓库」：
+ *   - 钉住的仓库与自动扫描的结果合并（同一路径只出现一次）；
+ *   - 钉住项按工作区根存进 localStorage（`dsv:git.pinned.v1`），换工作区互不影响；
+ *   - 任何一个都能取消钉住，扫描得到的仓库不钉也在列表里。
+ */
 
 import * as React from 'react'
 
 import { h } from '../../h'
 import { api } from '../../kernel/transport'
-import { git } from './git'
+import { git, toAbsolute } from './git'
 import { gitRootDialog } from './rootDialog'
 
-export function GitRootDialog({ remote }: { remote?: boolean }) {
+export function GitRootDialog({ cwd, remote }: { cwd: string | null; remote?: boolean }) {
   const open = React.useSyncExternalStore(gitRootDialog.subscribe, gitRootDialog.getSnapshot)
   const snapshot = React.useSyncExternalStore(git.subscribe, git.getSnapshot)
-  const [repos, setRepos] = React.useState<string[]>([])
+  const [candidates, setCandidates] = React.useState<string[]>([])
   const [manual, setManual] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
   React.useEffect(() => {
     if (!open) return
-    setManual(snapshot.gitRoot)
     setError(null)
     setBusy(true)
+    // 候选目录是工作区里的相对路径；钉住的仓库可能是绝对路径，两者都列出来
     void api
-      .gitCandidates(snapshot.gitRoot)
-      .then((result) => setRepos(result.repos))
+      .gitCandidates()
+      .then((result) => setCandidates(result.repos))
       .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))
       .finally(() => setBusy(false))
-  }, [open, snapshot.gitRoot])
+  }, [open])
 
   if (!open) return null
 
+  const pinned = snapshot.pinned
+  const isPinned = (abs: string) => pinned.some((item) => toAbsolute(cwd ?? '', item) === abs)
   const apply = (value: string) => {
-    git.setRoot(value)
-    gitRootDialog.close()
+    if (!cwd || !value.trim()) return
+    git.pin(value.trim())
+    setManual('')
+  }
+
+  const rows: Array<{ abs: string; label: string; note: string }> = []
+  for (const item of pinned) rows.push({ abs: item, label: item, note: '已钉住' })
+  for (const item of candidates) {
+    const abs = toAbsolute(cwd ?? '', item)
+    if (rows.some((row) => row.abs === abs)) continue
+    rows.push({ abs, label: item || '工作区根目录', note: '扫描到' })
   }
 
   return h(
@@ -40,7 +58,7 @@ export function GitRootDialog({ remote }: { remote?: boolean }) {
     h(
       'div',
       { className: 'dsv-gitroot-head' },
-      h('span', null, '选择 Git 仓库目录'),
+      h('span', null, '钉住仓库目录'),
       h('span', { style: { flex: 1 } }),
       h('button', { className: 'dsv-mini-btn', title: '关闭', onClick: () => gitRootDialog.close() }, '✕')
     ),
@@ -48,28 +66,45 @@ export function GitRootDialog({ remote }: { remote?: boolean }) {
       'div',
       { className: 'dsv-gitroot-hint' },
       remote
-        ? '当前是远程工作区：这里列的是服务器上找到的仓库目录，命令仍会在服务器执行。'
-        : '工作区根不是仓库时，可以指定里面某个子目录作为 Git 目录。'
+        ? '当前是远程工作区：只能钉住工作区里的目录，Git 命令仍会在服务器上执行。'
+        : '工作区里扫到的仓库会自动列出；钉住的仓库会与扫描结果合并，换工作区互不影响。'
     ),
+    snapshot.scan === 'unsupported'
+      ? h('div', { className: 'dsv-gitroot-hint' }, '宿主还没有 git/repos：现在只能手动钉住目录（其余行为与单仓库模式一致）。')
+      : null,
+    snapshot.truncated ? h('div', { className: 'dsv-gitroot-hint' }, '仓库太多，扫描结果被截断过；钉住后就不会再被截掉。') : null,
     busy
       ? h('div', { className: 'dsv-gitroot-hint' }, '正在扫描…')
-      : repos.length === 0
-        ? h('div', { className: 'dsv-gitroot-hint' }, '没有扫描到 Git 仓库（.git）。可以在下面手动填写相对路径。')
+      : rows.length === 0
+        ? h('div', { className: 'dsv-gitroot-hint' }, '没有扫描到 Git 仓库（.git）。可以在下面手动填一个目录。')
         : h(
             'div',
             { className: 'dsv-gitroot-list' },
-            repos.map((repo) =>
+            rows.map((row) =>
               h(
-                'button',
+                'div',
                 {
-                  key: repo || '(root)',
+                  key: row.abs,
                   className: 'dsv-gitroot-item',
-                  'data-active': snapshot.gitRoot === repo ? 'true' : 'false',
-                  title: repo || '工作区根目录',
-                  onClick: () => apply(repo)
+                  'data-active': isPinned(row.abs) ? 'true' : 'false',
+                  title: row.abs
                 },
                 h('span', { className: 'dsv-gitroot-item-icon' }, '⎇'),
-                repo || '工作区根目录'
+                h('span', { className: 'dsv-gitroot-item-name' }, row.label),
+                h('span', { style: { flex: 1 } }),
+                h(
+                  'button',
+                  {
+                    className: 'dsv-gitroot-item-btn',
+                    'data-on': isPinned(row.abs) ? 'true' : 'false',
+                    title: isPinned(row.abs) ? '取消钉住' : '钉住这个仓库',
+                    onClick: () => {
+                      if (isPinned(row.abs)) git.unpin(row.abs)
+                      else git.pin(row.abs)
+                    }
+                  },
+                  isPinned(row.abs) ? '取消钉住' : '钉住'
+                )
               )
             )
           ),
@@ -80,12 +115,12 @@ export function GitRootDialog({ remote }: { remote?: boolean }) {
         className: 'dsv-gitroot-input',
         value: manual,
         spellCheck: false,
-        placeholder: '相对路径，例如 app 或 packages/core（留空 = 工作区根）',
+        placeholder: '相对工作区根的路径（如 app），或仓库的绝对路径',
         onChange: (event: React.ChangeEvent<HTMLInputElement>) => setManual(event.target.value),
         onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
           if (event.key === 'Enter') {
             event.preventDefault()
-            apply(manual.trim())
+            apply(manual)
           }
         }
       })
@@ -94,9 +129,9 @@ export function GitRootDialog({ remote }: { remote?: boolean }) {
     h(
       'div',
       { className: 'dsv-gitroot-actions' },
-      h('button', { className: 'dsv-gitroot-primary', onClick: () => apply(manual.trim()) }, '使用这个目录'),
-      h('button', { onClick: () => apply('') }, '恢复工作区根'),
-      h('button', { onClick: () => gitRootDialog.close() }, '取消')
+      h('button', { onClick: () => { setCandidates([]); setBusy(true); void git.rescan().finally(() => setBusy(false)) } }, '重新扫描'),
+      h('button', { className: 'dsv-gitroot-primary', disabled: !manual.trim(), onClick: () => apply(manual) }, '钉住这个目录'),
+      h('button', { onClick: () => gitRootDialog.close() }, '关闭')
     )
   )
 }
