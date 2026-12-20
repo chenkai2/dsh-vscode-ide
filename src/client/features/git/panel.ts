@@ -12,15 +12,15 @@ export const POLL_INTERVAL_MS = 5000
 /** 折叠着的仓库每轮最多探测几个（按轮转切片，保证每个迟早轮到） */
 export const POLL_COLLAPSED_PER_TICK = 5
 
-/** 错误/占位块的标题：按宿主的 code 说真话，绝不把所有失败都叫「不是 Git 仓库」 */
-/** 扫描被截断时的说明：没有仓库时是失败/超时，有仓库时才是「太多」 */
-export function scanNote(repos: number, truncated: boolean): string | null {
+/** 扫描被截断时的说明：**真正扫到**的仓库数为 0 时是失败/超时，否则才是「太多」 */
+export function scanNote(discovered: number, truncated: boolean): string | null {
   if (!truncated) return null
-  return repos === 0
+  return discovered === 0
     ? '没有扫到仓库：扫描失败或超时，可以重试，或直接钉住仓库目录。'
     : '仓库太多，宿主只返回了一部分；可以钉住关心的仓库。'
 }
 
+/** 错误/占位块的标题：按宿主的 code 说真话，绝不把所有失败都叫「不是 Git 仓库」 */
 export function statusTitle(status: RepoStatus, remote: boolean): string {
   switch (status.code) {
     case 'git-dubious-ownership':
@@ -110,6 +110,8 @@ export function pollTargets(input: PollInput): { keys: string[]; cursor: number 
   if (input.primaryKey !== null) push(input.primaryKey)
   const folded: string[] = []
   for (const repo of input.repos) {
+    // 主仓库已经在集合里：再进轮转切片只会白占一个名额（它每轮都会探）
+    if (repo.key === input.primaryKey) continue
     if (input.expanded(repo)) push(repo.key)
     else folded.push(repo.key)
   }

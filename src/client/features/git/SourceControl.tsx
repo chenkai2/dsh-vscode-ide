@@ -1010,7 +1010,7 @@ export function SourceControl({ cwd, remote }: { cwd: string | null; remote?: bo
           '远端没有返回仓库清单：按单仓库模式工作'
         )
       : null,
-    scanNote(snap.repos.length, snap.truncated) ? h('div', { className: 'dsv-scm-scan-note' }, scanNote(snap.repos.length, snap.truncated)!) : null,
+    scanNote(snap.discovered, snap.truncated) ? h('div', { className: 'dsv-scm-scan-note' }, scanNote(snap.discovered, snap.truncated)!) : null,
 
     /* 没有工作区 */
     !cwd

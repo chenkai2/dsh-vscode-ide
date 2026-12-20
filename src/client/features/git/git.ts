@@ -123,6 +123,8 @@ export type GitState = {
   scan: ScanPhase
   scanMessage: string | null
   truncated: boolean
+  /** 扫描真正发现的仓库数（不含兜底占位与钉住项），用于区分「扫描失败」与「仓库太多」 */
+  discovered: number
   /** 当前工作区根下钉住的仓库 */
   pinned: PinnedRepo[]
   workspace: string | null
@@ -177,6 +179,7 @@ function emptyState(): GitState {
     single: true,
     primaryKey: null,
     scan: 'idle',
+    discovered: 0,
     scanMessage: null,
     truncated: false,
     pinned: [],
@@ -823,6 +826,7 @@ export const git = {
       return
     }
     const generation = ++scanGeneration
+    const epochAtEntry = workspaceEpoch
     publish({ scan: 'scanning', scanMessage: null, phase: 'loading', message: null, code: null })
 
     let discovered: Discovered[] = []
@@ -862,11 +866,11 @@ export const git = {
         scanMessage = errorText(error)
       }
     }
-    if (generation !== scanGeneration) return
+    if (generation !== scanGeneration || epochAtEntry !== workspaceEpoch) return
 
     await migrateLegacyRoot(cwd, remote)
     const pinned = (await resolvePinned(cwd, remote)).entries
-    if (generation !== scanGeneration) return
+    if (generation !== scanGeneration || epochAtEntry !== workspaceEpoch) return
 
     // 已经被 adopt 到仓库根的钉子记着原始值：这次重扫要把它合回同一个仓库，
     // 否则又会多出一行、每轮多打一次 status
@@ -944,6 +948,7 @@ export const git = {
       scan,
       scanMessage,
       truncated,
+      discovered: discovered.length,
       pinned,
       workspace: cwd,
       remote
@@ -1093,7 +1098,14 @@ export const git = {
   },
   /** 放弃更改：已跟踪的还原，未跟踪的删除 */
   discard(paths: string[], untracked: string[] = [], key?: string | null) {
-    return actionFor(key, '放弃更改', (target) => api.gitDiscard(paths, untracked, target))
+    return actionFor(key, '放弃更改', async (target) => {
+      const result = await api.gitDiscard(paths, untracked, target)
+      // 宿主按实际结果计数（rm -f 恒 0，不可信）：有数字就说清楚还原几个、删掉几个
+      const restored = typeof result?.restored === 'number' ? result.restored : null
+      const removed = typeof result?.removed === 'number' ? result.removed : null
+      if (restored === null && removed === null) return { output: '已放弃更改' }
+      return { output: `已还原 ${restored ?? 0} 个 · 删除 ${removed ?? 0} 个` }
+    })
   },
   push(key?: string | null) {
     return actionFor(key, '推送', (target) => api.gitPush(target))
