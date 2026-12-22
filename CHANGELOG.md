@@ -10,6 +10,14 @@ Unreleased entries accumulate under `## Unreleased` and are folded into the vers
 Version format: `MAJOR.MINOR.PATCH` where **PATCH starts at 10** (10, 11, 12 … 99) and always has two digits.
 When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` → `1.2.10`).
 
+## Unreleased
+
+### Changed
+
+- 合入上游 1.1.17：`remote-ssh` 为 0.2.2-rc.2 之前的宿主补回「只注入 `connection`」的回落；
+  启动时不再探测远程连接（`RemoteProbe` 移除，打开「远程」面板时才拉取配置）；
+  重启后恢复标签页改为等 sessionId 就绪再读文件（避免启动时 `api/read` 409）
+
 ## 1.1.23 — 2026.12.20
 
 ### Fixed

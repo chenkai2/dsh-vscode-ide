@@ -10,6 +10,8 @@ import { layout } from '../../kernel/layout'
 import { prefs } from '../../kernel/prefs'
 import { registry } from '../../kernel/registry'
 import { registerCommand } from '../../kernel/commands'
+import { getSessionId } from '../../kernel/transport'
+import { sessionStore } from '../../kernel/session'
 import { registerEditorCommands } from './commands'
 import { CSS } from './styles'
 import { ProblemsOverlay } from './ProblemsOverlay'
@@ -128,10 +130,16 @@ export function registerEditorFeature(): () => void {
   let restored = false
   const tryRestore = () => {
     if (restored || !layout.getSnapshot().open) return
+    // 重启前窗口是开着的（layout.open 持久化在 localStorage）时，这里在模块加载阶段就会跑到，
+    // 比 App effect 里的 connectSession() 更早 —— 这时 sessionId 还是空串，restoreTabs 的
+    // api/read 会被宿主以 409 no-workspace 拒绝（界面只剩一条「打开失败」）。
+    // 等 sessionId 同步好（sessionStore.subscribe 会再触发）之后才恢复，别让 restored 提前置 true。
+    if (!getSessionId()) return
     restored = true
     void workspace.restoreTabs()
   }
   disposers.push(layout.subscribe(tryRestore))
+  disposers.push(sessionStore.subscribe(tryRestore))
   tryRestore()
 
   return () => {
