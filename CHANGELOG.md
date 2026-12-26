@@ -10,10 +10,11 @@ Unreleased entries accumulate under `## Unreleased` and are folded into the vers
 Version format: `MAJOR.MINOR.PATCH` where **PATCH starts at 10** (10, 11, 12 … 99) and always has two digits.
 When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` → `1.2.10`).
 
-## Unreleased
+## 1.1.24 — 2026.12.27
 
 ### Changed
 
+- 适配 DeepSeek Harness 0.4.x：`engines.dsh` 放宽到 `>=0.1.3-alpha.2 <0.5.0-0`（原 `<0.4.0-0` 把 0.4.0-rc.1 判为不兼容，插件会被跳过）
 - 合入上游 1.1.17：`remote-ssh` 为 0.2.2-rc.2 之前的宿主补回「只注入 `connection`」的回落；
   启动时不再探测远程连接（`RemoteProbe` 移除，打开「远程」面板时才拉取配置）；
   重启后恢复标签页改为等 sessionId 就绪再读文件（避免启动时 `api/read` 409）
