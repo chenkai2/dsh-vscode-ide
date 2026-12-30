@@ -15,6 +15,8 @@ When patch reaches 99 the minor is bumped and patch restarts at 10 (`1.1.99` →
 ### Changed
 
 - 适配 DeepSeek Harness 0.4.x：`engines.dsh` 放宽到 `>=0.1.3-alpha.2 <0.5.0-0`（原 `<0.4.0-0` 把 0.4.0-rc.1 判为不兼容，插件会被跳过）
+- 合入上游 1.1.18（2026.12.28）：同为支持 DSH 0.4.0-rc.1 把 `engines.dsh` 上界放宽到 `<0.5.0-0`，
+  与本版 1.1.24 的改动一致，无额外代码差异
 - 合入上游 1.1.17：`remote-ssh` 为 0.2.2-rc.2 之前的宿主补回「只注入 `connection`」的回落；
   启动时不再探测远程连接（`RemoteProbe` 移除，打开「远程」面板时才拉取配置）；
   重启后恢复标签页改为等 sessionId 就绪再读文件（避免启动时 `api/read` 409）
